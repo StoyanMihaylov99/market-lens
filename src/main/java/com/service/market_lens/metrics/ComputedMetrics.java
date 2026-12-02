@@ -42,6 +42,13 @@ import java.util.Objects;
  * @param freeCashFlowMargin     TTM FCF ÷ TTM revenue (fraction); {@code null} unless revenue is positive and the newest
  *                               income and cash-flow statements end on the same date (both TTMs cover the same year)
  * @param freeCashFlowYield      TTM FCF ÷ market cap (fraction); {@code null} unless market cap is positive
+ * @param revenueGrowthQoQ       newest vs previous quarter's revenue (fraction); includes seasonality. {@code null}
+ *                               unless the two quarters are consecutive and previous revenue is positive
+ * @param revenueGrowthYoY       newest quarter vs the same quarter a year earlier (fraction); free of seasonality,
+ *                               so this is the growth that is scored. {@code null} unless that quarter is present and
+ *                               its revenue positive
+ * @param epsSurprise            latest reported EPS vs its estimate, (actual − estimate) ÷ |estimate| (fraction);
+ *                               {@code null} without earnings data or estimate
  */
 public record ComputedMetrics(
         String ticker,
@@ -66,7 +73,10 @@ public record ComputedMetrics(
         @Nullable BigDecimal debtToEquity,
         @Nullable BigDecimal freeCashFlowTtm,
         @Nullable BigDecimal freeCashFlowMargin,
-        @Nullable BigDecimal freeCashFlowYield) {
+        @Nullable BigDecimal freeCashFlowYield,
+        @Nullable BigDecimal revenueGrowthQoQ,
+        @Nullable BigDecimal revenueGrowthYoY,
+        @Nullable BigDecimal epsSurprise) {
 
     public ComputedMetrics {
         Objects.requireNonNull(ticker, "ticker");

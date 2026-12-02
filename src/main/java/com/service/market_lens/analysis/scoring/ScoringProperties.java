@@ -27,7 +27,9 @@ record ScoringProperties(
         @Valid @NotNull Valuation valuation,
         @Valid @NotNull Leverage leverage,
         @Valid @NotNull CashFlow cashFlow,
-        @Valid @NotNull Profitability profitability) {
+        @Valid @NotNull Profitability profitability,
+        @Valid @NotNull Growth growth,
+        @Valid @NotNull EpsSurprise epsSurprise) {
 
     /** Score (0–100) at or above {@code buy} → BUY; at or below {@code sell} → SELL; otherwise HOLD. */
     record RecommendationThresholds(@NotNull @Min(0) @Max(100) Integer buy,
@@ -83,6 +85,23 @@ record ScoringProperties(
         Profitability {
             requireAscending("profitability", moderateMargin, highMargin);
         }
+    }
+
+    /** YoY revenue growth bands: ≥ strong → strong, ≥ moderate → good, ≥ 0 → weak, shrinking → poor. */
+    record Growth(@NotNull @Min(1) Integer maxPoints,
+                  @NotNull @DecimalMin(value = "0", inclusive = false) BigDecimal moderate,
+                  @NotNull BigDecimal strong) {
+        Growth {
+            requireAscending("growth", moderate, strong);
+        }
+    }
+
+    /**
+     * EPS surprise bands: ≥ strong-beat → strong, beat → good, inline → weak, miss → poor. Beat / inline / miss use
+     * {@code marketlens.earnings.surprise-band}, the same band as the earnings comparison; strong-beat must exceed it.
+     */
+    record EpsSurprise(@NotNull @Min(1) Integer maxPoints,
+                       @NotNull @DecimalMin(value = "0", inclusive = false) BigDecimal strongBeat) {
     }
 
     /** Null-tolerant (nulls are reported by {@code @NotNull}); throws if the given values are not strictly increasing. */

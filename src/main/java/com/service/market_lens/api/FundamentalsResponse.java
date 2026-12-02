@@ -6,6 +6,7 @@ import com.service.market_lens.analysis.scoring.Recommendation;
 import com.service.market_lens.analysis.scoring.RuleResult;
 import com.service.market_lens.analysis.scoring.Score;
 import com.service.market_lens.metrics.ComputedMetrics;
+import com.service.market_lens.metrics.EarningsComparison;
 import org.jspecify.annotations.Nullable;
 
 import java.math.BigDecimal;
@@ -13,7 +14,8 @@ import java.time.Instant;
 import java.util.List;
 
 /**
- * Body of {@code GET /api/v1/companies/{ticker}/fundamentals}: computed metrics and the rule-based score, no LLM.
+ * Body of {@code GET /api/v1/companies/{ticker}/fundamentals}: computed metrics, the latest-two-earnings comparison
+ * and the rule-based score, no LLM.
  *
  * @param rules    every scoring rule's outcome, including skipped ones
  * @param dataAsOf when the market data was fetched from the provider
@@ -21,6 +23,7 @@ import java.util.List;
 public record FundamentalsResponse(
         String ticker,
         ComputedMetrics metrics,
+        EarningsComparison earnings,
         ScoreSummary score,
         List<RuleResult> rules,
         Instant dataAsOf,
@@ -39,6 +42,7 @@ public record FundamentalsResponse(
         return new FundamentalsResponse(
                 analysis.ticker(),
                 analysis.metrics(),
+                analysis.earnings(),
                 new ScoreSummary(score.value(), score.recommendation(), score.confidence(), score.coverage()),
                 score.rules(),
                 analysis.dataAsOf(),

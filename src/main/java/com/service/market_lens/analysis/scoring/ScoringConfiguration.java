@@ -1,5 +1,6 @@
 package com.service.market_lens.analysis.scoring;
 
+import com.service.market_lens.metrics.EarningsThresholds;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
 
@@ -8,7 +9,7 @@ import org.springframework.context.annotation.Configuration;
 class ScoringConfiguration {
 
     @Bean
-    ScoringEngine scoringEngine(ScoringProperties properties) {
-        return ScoringEngine.of(properties);
+    ScoringEngine scoringEngine(ScoringProperties properties, EarningsThresholds earningsThresholds) {
+        return ScoringEngine.of(properties, earningsThresholds);
     }
 }

@@ -5,7 +5,6 @@ import org.jspecify.annotations.Nullable;
 
 import java.math.BigDecimal;
 import java.time.LocalDate;
-import java.time.temporal.ChronoUnit;
 import java.util.List;
 import java.util.function.Function;
 
@@ -16,7 +15,7 @@ import java.util.function.Function;
  * <ul>
  *   <li>fewer than four statements exist,</li>
  *   <li>any of the four is not a quarter ({@link FiscalPeriod#FY}),</li>
- *   <li>two neighbouring period ends are not one quarter apart ({@link #MIN_GAP_DAYS}–{@link #MAX_GAP_DAYS} days):
+ *   <li>two neighbouring period ends are not one quarter apart ({@link Periods#consecutiveQuarters}):
  *       a missing quarter would stretch the "year" over more than twelve months, a duplicated one would count a
  *       quarter twice, or</li>
  *   <li>the value is missing in any of the four quarters (a partial sum would understate the year).</li>
@@ -25,13 +24,6 @@ import java.util.function.Function;
 final class TrailingTwelveMonths {
 
     static final int QUARTERS = 4;
-
-    /**
-     * Calendar quarters are 89–92 days apart; 52/53-week fiscal years have 91-day quarters and a 98-day one in
-     * a 53-week year. A missing quarter makes a gap of about 180 days, a duplicated one a gap of 0.
-     */
-    static final long MIN_GAP_DAYS = 80;
-    static final long MAX_GAP_DAYS = 105;
 
     private TrailingTwelveMonths() {
     }
@@ -71,8 +63,7 @@ final class TrailingTwelveMonths {
             return false;
         }
         for (int i = 1; i < QUARTERS; i++) {
-            long gap = ChronoUnit.DAYS.between(periodEnd.apply(year.get(i)), periodEnd.apply(year.get(i - 1)));
-            if (gap < MIN_GAP_DAYS || gap > MAX_GAP_DAYS) {
+            if (!Periods.consecutiveQuarters(periodEnd.apply(year.get(i - 1)), periodEnd.apply(year.get(i)))) {
                 return false;
             }
         }

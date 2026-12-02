@@ -6,6 +6,8 @@ import org.junit.jupiter.params.provider.ValueSource;
 import org.springframework.boot.context.properties.EnableConfigurationProperties;
 import org.springframework.boot.test.context.runner.ApplicationContextRunner;
 import org.springframework.boot.test.context.ConfigDataApplicationContextInitializer;
+import com.service.market_lens.metrics.EarningsThresholds;
+import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
 
 import java.math.BigDecimal;
@@ -17,6 +19,12 @@ class ScoringPropertiesTest {
     @Configuration
     @EnableConfigurationProperties(ScoringProperties.class)
     static class Config {
+
+        /** In the app this comes from marketlens.earnings (analysis feature, see EarningsPropertiesTest). */
+        @Bean
+        EarningsThresholds earningsThresholds() {
+            return ScoringTestData.EARNINGS;
+        }
     }
 
     /** Loads the real application.yaml and the scoring.yaml it imports, so these tests also guard the shipped defaults. */
@@ -50,7 +58,11 @@ class ScoringPropertiesTest {
             "marketlens.scoring.cash-flow.moderate-yield=0.05",        // moderate < high
             "marketlens.scoring.profitability.high-margin=0.05",
             "marketlens.scoring.profitability.max-points=0",
-            "marketlens.scoring.valuation.expensive="})
+            "marketlens.scoring.valuation.expensive=",
+            "marketlens.scoring.growth.strong=0.05",                   // moderate < strong
+            "marketlens.scoring.growth.moderate=0",
+            "marketlens.scoring.eps-surprise.strong-beat=0.02",        // must be above the earnings surprise band
+            "marketlens.scoring.eps-surprise.max-points=0"})
     void invalidConfigurationFailsStartup(String property) {
         runner.withPropertyValues(property).run(context -> assertThat(context).hasFailed());
     }

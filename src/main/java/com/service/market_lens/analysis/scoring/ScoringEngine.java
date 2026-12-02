@@ -1,6 +1,7 @@
 package com.service.market_lens.analysis.scoring;
 
 import com.service.market_lens.metrics.ComputedMetrics;
+import com.service.market_lens.metrics.EarningsThresholds;
 
 import java.math.BigDecimal;
 import java.math.RoundingMode;
@@ -29,13 +30,18 @@ public final class ScoringEngine {
         this.confidence = confidence;
     }
 
-    /** All rules, in a fixed order, configured from {@code properties}. */
-    static ScoringEngine of(ScoringProperties properties) {
+    /**
+     * All rules, in a fixed order, configured from {@code properties}; the EPS surprise rule shares the earnings
+     * comparison's surprise band.
+     */
+    static ScoringEngine of(ScoringProperties properties, EarningsThresholds earnings) {
         return new ScoringEngine(List.of(
                 new ValuationRule(properties.valuation()),
                 new LeverageRule(properties.leverage()),
                 new CashFlowRule(properties.cashFlow()),
-                new ProfitabilityRule(properties.profitability())),
+                new ProfitabilityRule(properties.profitability()),
+                new GrowthRule(properties.growth()),
+                new EpsSurpriseRule(properties.epsSurprise(), earnings.surpriseBand())),
                 properties.recommendation(), properties.confidence());
     }
 

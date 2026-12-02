@@ -43,6 +43,24 @@ final class MetricsMath {
         return isPositive(denominator) ? divide(numerator, denominator) : null;
     }
 
+    /**
+     * Growth from {@code previous} to {@code current} as a fraction: {@code (current − previous) ÷ previous}.
+     * {@code null} unless {@code previous} is positive: growth from zero is undefined, and from a negative base
+     * (a loss shrinking) the sign of the result would mislead.
+     */
+    static @Nullable BigDecimal growth(@Nullable BigDecimal current, @Nullable BigDecimal previous) {
+        return divideByPositive(subtract(current, previous), previous);
+    }
+
+    /**
+     * Surprise versus an estimate as a fraction: {@code (actual − estimate) ÷ |estimate|} (glossary: EPS surprise).
+     * Dividing by the absolute value keeps the sign meaningful for negative estimates: actual −0.12 vs estimate −0.07
+     * is a miss ({@code −0.7143}). {@code null} when the estimate is missing or zero.
+     */
+    static @Nullable BigDecimal surprise(@Nullable BigDecimal actual, @Nullable BigDecimal estimate) {
+        return estimate == null ? null : divide(subtract(actual, estimate), estimate.abs());
+    }
+
     /** {@code a + b}, or {@code null} if either is missing. */
     static @Nullable BigDecimal add(@Nullable BigDecimal a, @Nullable BigDecimal b) {
         return a == null || b == null ? null : a.add(b);

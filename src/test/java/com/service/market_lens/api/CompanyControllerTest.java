@@ -8,6 +8,9 @@ import com.service.market_lens.marketdata.ProviderUnavailableException;
 import com.service.market_lens.marketdata.TickerNotFoundException;
 import com.service.market_lens.metrics.ComputedMetrics;
 import com.service.market_lens.metrics.ComputedMetricsBuilder;
+import com.service.market_lens.metrics.EarningsComparator;
+import com.service.market_lens.metrics.EarningsComparison;
+import com.service.market_lens.marketdata.alphavantage.AlphaVantageFixtures;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.webmvc.test.autoconfigure.WebMvcTest;
@@ -39,7 +42,9 @@ class CompanyControllerTest {
 
     private static FundamentalsAnalysis analysis() {
         ComputedMetrics metrics = ComputedMetricsBuilder.complete().build();
-        return new FundamentalsAnalysis("AAPL", metrics, ScoringTestData.engine().score(metrics), AS_OF);
+        EarningsComparison earnings = EarningsComparator.compare(AlphaVantageFixtures.earnings("PLUG", 8),
+                ScoringTestData.EARNINGS);
+        return new FundamentalsAnalysis("AAPL", metrics, earnings, ScoringTestData.engine().score(metrics), AS_OF);
     }
 
     @Test
@@ -57,11 +62,20 @@ class CompanyControllerTest {
                 .hasPathSatisfying("$.score.recommendation", v -> v.assertThat().isEqualTo("BUY"))
                 .hasPathSatisfying("$.score.confidence", v -> v.assertThat().isEqualTo("HIGH"))
                 .hasPathSatisfying("$.score.coverage", v -> v.assertThat().asNumber().isEqualTo(1.0))
-                .hasPathSatisfying("$.rules.length()", v -> v.assertThat().asNumber().isEqualTo(4))
+                .hasPathSatisfying("$.rules.length()", v -> v.assertThat().asNumber().isEqualTo(6))
                 .hasPathSatisfying("$.rules[0].rule", v -> v.assertThat().isEqualTo("valuation"))
                 .hasPathSatisfying("$.rules[0].applied", v -> v.assertThat().isEqualTo(true))
                 .hasPathSatisfying("$.rules[0].points", v -> v.assertThat().asNumber().isEqualTo(7))
                 .hasPathSatisfying("$.rules[0].rationale", v -> v.assertThat().isEqualTo("P/E 20 is at or below 25"))
+                .hasPathSatisfying("$.earnings.latest.periodEnd", v -> v.assertThat().isEqualTo("2026-09-30"))
+                .hasPathSatisfying("$.earnings.previous.periodEnd", v -> v.assertThat().isEqualTo("2026-06-30"))
+                .hasPathSatisfying("$.earnings.revenueGrowthQoQ", v -> v.assertThat().asNumber().isEqualTo(0.1251))
+                .hasPathSatisfying("$.earnings.epsSurprise", v -> v.assertThat().asNumber().isEqualTo(-0.7143))
+                .hasPathSatisfying("$.earnings.epsOutcome", v -> v.assertThat().isEqualTo("MISS"))
+                .hasPathSatisfying("$.earnings.revenueOutcome", v -> v.assertThat().isEqualTo("UNKNOWN"))
+                .hasPathSatisfying("$.earnings.notableChanges[1].type",
+                        v -> v.assertThat().isEqualTo("NET_INCOME_TURNED_POSITIVE"))
+                .hasPathSatisfying("$.metrics.epsSurprise", v -> v.assertThat().asNumber().isEqualTo(0.03))
                 .hasPathSatisfying("$.dataAsOf", v -> v.assertThat().isEqualTo("2026-11-20T12:00:00Z"))
                 .hasPathSatisfying("$.disclaimer", v -> v.assertThat().asString().contains("Not financial advice"));
     }
