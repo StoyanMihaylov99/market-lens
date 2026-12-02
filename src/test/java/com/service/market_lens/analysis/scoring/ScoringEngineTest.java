@@ -34,11 +34,11 @@ class ScoringEngineTest {
 
         @Test
         void everyRuleRunsInFixedOrder() {
-            // P/E 20 → 7, D/E 0.8 → 7, FCF yield 4% → 7, net margin 15% → 7: 28 / 40 = 70
+            // every rule in its "good" band → 7 of 10 each: 42 / 60 = 70
             Score score = engine.score(complete().build());
 
             assertThat(score.rules()).extracting(RuleResult::rule)
-                    .containsExactly("valuation", "leverage", "cash-flow", "profitability");
+                    .containsExactly("valuation", "leverage", "cash-flow", "profitability", "growth", "eps-surprise");
             assertThat(score.rules()).allMatch(RuleResult::applied);
             assertThat(score.value()).isEqualTo(70);
             assertThat(score.recommendation()).isEqualTo(Recommendation.BUY);
@@ -49,7 +49,8 @@ class ScoringEngineTest {
         @Test
         void strongCompanyScoresHundred() {
             Score score = engine.score(metrics().netIncomeTtm("1").priceToEarnings("10").debtToEquity("0.1")
-                    .freeCashFlowTtm("1").freeCashFlowYield("0.08").netMargin("0.3").build());
+                    .freeCashFlowTtm("1").freeCashFlowYield("0.08").netMargin("0.3")
+                    .revenueGrowthYoY("0.2").epsSurprise("0.1").build());
             assertThat(score.value()).isEqualTo(100);
             assertThat(score.recommendation()).isEqualTo(Recommendation.BUY);
         }
@@ -57,7 +58,7 @@ class ScoringEngineTest {
         @Test
         void weakCompanyScoresZero() {
             Score score = engine.score(metrics().netIncomeTtm("-1").debtToEquity("5")
-                    .freeCashFlowTtm("-1").netMargin("-0.2").build());
+                    .freeCashFlowTtm("-1").netMargin("-0.2").revenueGrowthYoY("-0.1").epsSurprise("-0.5").build());
             assertThat(score.value()).isZero();
             assertThat(score.recommendation()).isEqualTo(Recommendation.SELL);
             assertThat(score.confidence()).isEqualTo(Confidence.HIGH);
@@ -69,10 +70,11 @@ class ScoringEngineTest {
 
         @Test
         void skippedRulesLeaveTheDenominatorAndLowerConfidence() {
-            // only valuation (P/E 10 → 10) and leverage (D/E 0.8 → 7) can run: 17 / 20 = 85
-            Score score = engine.score(metrics().netIncomeTtm("1").priceToEarnings("10").debtToEquity("0.8").build());
-            assertThat(score.value()).isEqualTo(85);
-            assertThat(score.coverage()).isEqualTo(new BigDecimal("0.5000"));
+            // cash flow and profitability cannot run; P/E 10 → 10, the other three → 7: 31 / 40 = 77.5 → 78
+            Score score = engine.score(complete().priceToEarnings("10")
+                    .freeCashFlowTtm(null).freeCashFlowYield(null).netMargin(null).build());
+            assertThat(score.value()).isEqualTo(78);
+            assertThat(score.coverage()).isEqualTo(new BigDecimal("0.6667"));
             assertThat(score.confidence()).isEqualTo(Confidence.MEDIUM);
             assertThat(score.recommendation()).isEqualTo(Recommendation.BUY);
             assertThat(score.rules()).filteredOn(r -> !r.applied()).extracting(RuleResult::rule)
@@ -80,16 +82,25 @@ class ScoringEngineTest {
         }
 
         @Test
-        void threeOfFourRulesIsMediumConfidence() {
+        void fiveOfSixRulesIsHighConfidence() {
             Score score = engine.score(complete().debtToEquity(null).build());
-            assertThat(score.coverage()).isEqualTo(new BigDecimal("0.7500"));
-            assertThat(score.confidence()).isEqualTo(Confidence.MEDIUM);
-            assertThat(score.value()).isEqualTo(70); // 21 / 30
+            assertThat(score.coverage()).isEqualTo(new BigDecimal("0.8333"));
+            assertThat(score.confidence()).isEqualTo(Confidence.HIGH);
+            assertThat(score.value()).isEqualTo(70); // 35 / 50
+        }
+
+        @Test
+        void twoOfSixRulesIsLowConfidence() {
+            Score score = engine.score(metrics().netIncomeTtm("1").priceToEarnings("10").debtToEquity("0.1").build());
+            assertThat(score.coverage()).isEqualTo(new BigDecimal("0.3333"));
+            assertThat(score.confidence()).isEqualTo(Confidence.LOW);
+            assertThat(score.value()).isEqualTo(100);
+            assertThat(score.recommendation()).isEqualTo(Recommendation.HOLD);
         }
 
         @Test
         void lowConfidenceAlwaysHolds() {
-            // one strong rule alone would be 100 = BUY, but 1 of 4 rules is too little evidence
+            // one strong rule alone would be 100 = BUY, but 1 of 6 rules is too little evidence
             Score score = engine.score(metrics().debtToEquity("0.1").build());
             assertThat(score.value()).isEqualTo(100);
             assertThat(score.confidence()).isEqualTo(Confidence.LOW);
@@ -107,7 +118,7 @@ class ScoringEngineTest {
             assertThat(score.coverage()).isEqualTo(new BigDecimal("0.0000"));
             assertThat(score.confidence()).isEqualTo(Confidence.LOW);
             assertThat(score.recommendation()).isEqualTo(Recommendation.HOLD);
-            assertThat(score.rules()).hasSize(4).noneMatch(RuleResult::applied);
+            assertThat(score.rules()).hasSize(6).noneMatch(RuleResult::applied);
         }
 
         @Test
@@ -155,20 +166,24 @@ class ScoringEngineTest {
 
         @Test
         void apple() {
-            Score score = engine.score(MetricsEngine.compute(AlphaVantageFixtures.fundamentals("AAPL")));
-            // P/E 38.65 → 0, D/E 0.71 → 7, FCF yield 2.66% → 4, net margin 27.60% → 10: 21 / 40 = 52.5 → 53
-            assertThat(score.rules()).extracting(RuleResult::points).containsExactly(0, 7, 4, 10);
-            assertThat(score.value()).isEqualTo(53);
+            Score score = engine.score(MetricsEngine.compute(AlphaVantageFixtures.fundamentals("AAPL"),
+                    AlphaVantageFixtures.earnings("AAPL", 8)));
+            // P/E 38.65 → 0, D/E 0.71 → 7, FCF yield 2.66% → 4, net margin 27.60% → 10,
+            // revenue YoY 11.72% → 10, EPS surprise 3.54% → 7: 38 / 60 = 63.3 → 63
+            assertThat(score.rules()).extracting(RuleResult::points).containsExactly(0, 7, 4, 10, 10, 7);
+            assertThat(score.value()).isEqualTo(63);
             assertThat(score.recommendation()).isEqualTo(Recommendation.HOLD);
             assertThat(score.confidence()).isEqualTo(Confidence.HIGH);
         }
 
         @Test
         void plugPower() {
-            Score score = engine.score(MetricsEngine.compute(AlphaVantageFixtures.fundamentals("PLUG")));
-            // losses → 0, D/E 1.26 → 4, negative FCF → 0, negative margin → 0: 4 / 40 = 10
-            assertThat(score.rules()).extracting(RuleResult::points).containsExactly(0, 4, 0, 0);
-            assertThat(score.value()).isEqualTo(10);
+            Score score = engine.score(MetricsEngine.compute(AlphaVantageFixtures.fundamentals("PLUG"),
+                    AlphaVantageFixtures.earnings("PLUG", 8)));
+            // losses → 0, D/E 1.26 → 4, negative FCF → 0, negative margin → 0,
+            // revenue YoY 13.30% → 10, EPS surprise −71.43% (miss) → 0: 14 / 60 = 23.3 → 23
+            assertThat(score.rules()).extracting(RuleResult::points).containsExactly(0, 4, 0, 0, 10, 0);
+            assertThat(score.value()).isEqualTo(23);
             assertThat(score.recommendation()).isEqualTo(Recommendation.SELL);
             assertThat(score.confidence()).isEqualTo(Confidence.HIGH);
         }

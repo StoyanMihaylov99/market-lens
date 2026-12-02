@@ -153,8 +153,9 @@ curl http://localhost:8080/api/v1/companies/AAPL/fundamentals    # also: PLUG
 Demo data: `AAPL`, `PLUG` (fundamentals, earnings) and `SPY` (index); any other ticker behaves like an unknown one.
 Recorded data lives in `src/test/resources/fixtures/alphavantage/`, stub mappings in `wiremock/mappings/`.
 
-> With a real key, one fundamentals call costs 5 Alpha Vantage requests and takes ~50 s, because the client spaces
-> requests 12 s apart to respect the free tier's burst limit (caching arrives in Phase 7).
+> With a real key, one fundamentals call costs 7 Alpha Vantage requests and takes ~84 s, because the client spaces
+> requests 12 s apart to respect the free tier's burst limit; the free tier's 25 requests/day cover 3 tickers
+> (caching arrives in Phase 7).
 
 ### Quick test
 
@@ -216,19 +217,32 @@ Example response:
 
 ### `GET /api/v1/companies/{ticker}/fundamentals`
 
-Deterministic part of the analysis: metrics computed in Java from the latest statements (TTM = last four quarters)
-and a 0–100 score from configurable rules. Ratios and fractions have 4 decimal places; fractions are decimals
+Deterministic part of the analysis: metrics computed in Java from the latest statements (TTM = last four quarters),
+a comparison of the two latest earnings releases, and a 0–100 score from six configurable rules (valuation, leverage,
+cash flow, profitability, year-over-year revenue growth, EPS surprise). Ratios and fractions have 4 decimal places; fractions are decimals
 (`0.2760` = 27.60%). A metric whose inputs are missing or meaningless (e.g. P/E with losses) is `null`.
 A rule without inputs is skipped: it lowers `coverage` and `confidence`, not the score. `LOW` confidence always gives `HOLD`.
+Quarter-over-quarter figures are shown as reported (they include seasonality); growth is scored year over year.
+`notableChanges` lists margin swings, net income sign flips and YoY growth acceleration/deceleration as numbers
+(`type`, `previous`, `latest`).
 
 ```json
 {
   "ticker": "AAPL",
-  "metrics": { "priceToEarnings": 38.6537, "debtToEquity": 0.7147, "freeCashFlowYield": 0.0266, "netMargin": 0.2760, "…": "…" },
-  "score": { "value": 53, "recommendation": "HOLD", "confidence": "HIGH", "coverage": 1.0000 },
+  "metrics": { "priceToEarnings": 38.6537, "debtToEquity": 0.7147, "netMargin": 0.2760, "revenueGrowthYoY": 0.1172, "epsSurprise": 0.0354, "…": "…" },
+  "earnings": {
+    "latest": { "periodEnd": "2026-09-30", "epsActual": 2.05, "epsEstimate": 1.98, "…": "…" },
+    "previous": { "periodEnd": "2026-06-30", "…": "…" },
+    "revenueGrowthQoQ": 0.0462, "epsGrowthQoQ": 0.0149, "netIncomeGrowthQoQ": 0.0310,
+    "epsSurprise": 0.0354, "revenueSurprise": null, "epsOutcome": "BEAT", "revenueOutcome": "UNKNOWN",
+    "notableChanges": []
+  },
+  "score": { "value": 63, "recommendation": "HOLD", "confidence": "HIGH", "coverage": 1.0000 },
   "rules": [
     { "rule": "valuation", "applied": true, "points": 0, "maxPoints": 10, "rationale": "P/E 38.6537 is above 35" },
-    { "rule": "leverage", "applied": true, "points": 7, "maxPoints": 10, "rationale": "Debt-to-equity 0.7147 is at or below 1" }
+    { "rule": "leverage", "applied": true, "points": 7, "maxPoints": 10, "rationale": "Debt-to-equity 0.7147 is at or below 1" },
+    { "rule": "growth", "applied": true, "points": 10, "maxPoints": 10, "rationale": "Revenue growth YoY 11.72% is at or above 10.00%" },
+    { "rule": "eps-surprise", "applied": true, "points": 7, "maxPoints": 10, "rationale": "EPS surprise 3.54% is a beat (above 2.00%)" }
   ],
   "dataAsOf": "2026-11-20T12:00:00Z",
   "disclaimer": "For information only. … Not financial advice."

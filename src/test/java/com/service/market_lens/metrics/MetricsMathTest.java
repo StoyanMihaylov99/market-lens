@@ -41,6 +41,32 @@ class MetricsMathTest {
         assertThat(MetricsMath.divideByPositive(d(numerator), d(denominator))).isEqualTo(d(expected));
     }
 
+    @ParameterizedTest(name = "{0} from {1} = {2}")
+    @CsvSource(nullValues = "null", value = {
+            "110, 100, 0.1000",
+            "90, 100, -0.1000",
+            "-10, 100, -1.1000",
+            "100, 0, null",        // growth from zero is undefined
+            "100, -50, null",      // ...and from a negative base misleading
+            "null, 100, null",
+            "100, null, null"})
+    void growth(String current, String previous, String expected) {
+        assertThat(MetricsMath.growth(d(current), d(previous))).isEqualTo(d(expected));
+    }
+
+    @ParameterizedTest(name = "{0} vs estimate {1} = {2}")
+    @CsvSource(nullValues = "null", value = {
+            "1.04, 1.00, 0.0400",
+            "0.96, 1.00, -0.0400",
+            "-0.12, -0.07, -0.7143",
+            "-0.05, -0.07, 0.2857",
+            "1, 0, null",
+            "1, null, null",
+            "null, 1, null"})
+    void surpriseDividesByAbsoluteEstimate(String actual, String estimate, String expected) {
+        assertThat(MetricsMath.surprise(d(actual), d(estimate))).isEqualTo(d(expected));
+    }
+
     @Test
     void addAndSubtractPropagateMissingValues() {
         assertThat(MetricsMath.add(d("1.5"), d("2"))).isEqualByComparingTo("3.5");

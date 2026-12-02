@@ -1,12 +1,16 @@
-# Rule-based scoring model: thresholds and weights (bound to ScoringProperties, package analysis.scoring).
+# Analysis model tuning: earnings comparison thresholds and rule-based scoring (thresholds and weights).
 # Imported by application.yaml (spring.config.import). Kept apart from deployment config because these values tune the
 # model, not the environment; Phase 11 backtesting will adjust them.
 #
-# Units: fractions are decimals (0.05 = 5%), multiples are plain (15 = 15x). Thresholds must be strictly increasing,
-# otherwise the app refuses to start. Override per environment like any Spring property, e.g.
-# MARKETLENS_SCORING_RECOMMENDATION_BUY=70.
+# Units: fractions are decimals (0.05 = 5%, or 5 percentage points for a difference), multiples are plain (15 = 15x).
+# Thresholds must be strictly increasing, otherwise the app refuses to start. Override per environment like any Spring
+# property, e.g. MARKETLENS_SCORING_RECOMMENDATION_BUY=70.
 
 marketlens:
+  earnings:                                  # bound to EarningsProperties (analysis): labels in the earnings comparison
+    surprise-band: 0.02                      # |surprise| <= 2% → INLINE, above → BEAT, below → MISS
+    margin-swing: 0.05                       # net margin change >= 5 pp quarter over quarter → notable
+    growth-change: 0.05                      # YoY revenue growth change >= 5 pp → accelerated / decelerated
   scoring:
     recommendation:
       buy: 65                                # score >= 65 → BUY
@@ -32,3 +36,10 @@ marketlens:
       max-points: 10
       moderate-margin: 0.10
       high-margin: 0.20
+    growth:                                  # YoY revenue growth (not QoQ: seasonality): >= strong, >= moderate, >= 0 weak
+      max-points: 10
+      moderate: 0.05
+      strong: 0.10
+    eps-surprise:                            # >= strong-beat strong, beat good, inline weak, miss poor
+      max-points: 10                         # (beat / inline / miss use marketlens.earnings.surprise-band)
+      strong-beat: 0.05                      # must be above the surprise band

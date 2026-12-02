@@ -29,7 +29,8 @@ class GoldenMetricsTest {
      */
     @Test
     void apple() {
-        ComputedMetrics m = MetricsEngine.compute(AlphaVantageFixtures.fundamentals("AAPL"));
+        ComputedMetrics m = MetricsEngine.compute(AlphaVantageFixtures.fundamentals("AAPL"),
+                AlphaVantageFixtures.earnings("AAPL", 8));
 
         assertThat(m.reportingCurrency()).isEqualTo("USD");
         assertThat(m.latestPeriodEnd()).isEqualTo(LocalDate.of(2026, 9, 30));
@@ -53,6 +54,9 @@ class GoldenMetricsTest {
         assertThat(m.freeCashFlowTtm()).isEqualByComparingTo("136056000000");  // 145,097 − 9,041
         assertThat(m.freeCashFlowMargin()).isEqualTo(d("0.2841"));             // 136,056 / 478,834
         assertThat(m.freeCashFlowYield()).isEqualTo(d("0.0266"));              // 136,056M / 5,109,053.35M
+        assertThat(m.revenueGrowthQoQ()).isEqualTo(d("0.0462"));               // 114,477 / 109,417 − 1
+        assertThat(m.revenueGrowthYoY()).isEqualTo(d("0.1172"));               // 114,477 / 102,466 (2025-09-30) − 1
+        assertThat(m.epsSurprise()).isEqualTo(d("0.0354"));                    // EPS 2.05 vs estimate 1.98
     }
 
     /**
@@ -63,12 +67,15 @@ class GoldenMetricsTest {
      */
     @Test
     void plugPower() {
-        ComputedMetrics m = MetricsEngine.compute(AlphaVantageFixtures.fundamentals("PLUG"));
+        ComputedMetrics m = MetricsEngine.compute(AlphaVantageFixtures.fundamentals("PLUG"),
+                AlphaVantageFixtures.earnings("PLUG", 8));
 
         assertThat(m.netIncomeTtm()).isEqualByComparingTo("-1179715000");
         assertThat(m.priceToEarnings()).isNull();                              // no P/E for losses
         assertThat(m.netMargin()).isEqualTo(d("-1.5368"));                     // −1,179,715 / 767,634
         assertThat(m.freeCashFlowTtm()).isEqualByComparingTo("-507450000");   // −469,168 − 38,282
         assertThat(m.debtToEquity()).isEqualTo(d("1.2587"));                   // 888,483 / 705,896
+        assertThat(m.revenueGrowthYoY()).isEqualTo(d("0.1330"));               // 200,602 / 177,055 − 1
+        assertThat(m.epsSurprise()).isEqualTo(d("-0.7143"));                   // EPS −0.12 vs estimate −0.07
     }
 }

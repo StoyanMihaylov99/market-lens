@@ -1,10 +1,14 @@
 package com.service.market_lens.metrics;
 
 import com.service.market_lens.marketdata.CompanyFundamentals;
+import com.service.market_lens.marketdata.EarningsReport;
+import com.service.market_lens.marketdata.FiscalPeriod;
+import com.service.market_lens.marketdata.IncomeStatement;
 import org.junit.jupiter.api.Nested;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.Arguments;
+import org.junit.jupiter.params.provider.CsvSource;
 import org.junit.jupiter.params.provider.MethodSource;
 
 import java.math.BigDecimal;
@@ -333,6 +337,100 @@ class MetricsEngineTest {
     }
 
     @Nested
+    class GrowthAndSurprise {
+
+        /** Builder defaults with the newest income statements replaced by the given revenues (newest first). */
+        private static CompanyFundamentals withRevenues(String... revenues) {
+            CompanyFundamentals base = new FundamentalsBuilder().quarters(revenues.length).build();
+            List<IncomeStatement> income = new java.util.ArrayList<>();
+            for (int i = 0; i < revenues.length; i++) {
+                IncomeStatement s = base.incomeStatements().get(i);
+                income.add(new IncomeStatement(s.periodEnd(), s.fiscalYear(), s.period(), s.currency(),
+                        revenues[i] == null ? null : new BigDecimal(revenues[i]), null, s.operatingIncome(),
+                        s.netIncome(), s.depreciationAndAmortization(), null, null));
+            }
+            return new CompanyFundamentals(base.profile(), base.quote(), income, base.balanceSheets(),
+                    base.cashFlowStatements(), base.fetchedAt());
+        }
+
+        @Test
+        void revenueGrowthQuarterOverQuarterAndYearOverYear() {
+            ComputedMetrics m = MetricsEngine.compute(withRevenues("120", "150", "100", "100", "100"));
+            assertThat(m.revenueGrowthQoQ()).isEqualTo(d("-0.2000"));   // 120 vs 150 (seasonal drop)
+            assertThat(m.revenueGrowthYoY()).isEqualTo(d("0.2000"));    // 120 vs 100 a year earlier
+        }
+
+        @ParameterizedTest(name = "previous revenue {0}")
+        @CsvSource(nullValues = "null", value = {"0", "-10", "null"})
+        void growthIsUndefinedFromZeroNegativeOrMissingBase(String base) {
+            ComputedMetrics m = MetricsEngine.compute(withRevenues("120", base, "100", "100", base));
+            assertThat(m.revenueGrowthQoQ()).isNull();
+            assertThat(m.revenueGrowthYoY()).isNull();
+        }
+
+        @Test
+        void yearOverYearNeedsTheSameQuarterAYearEarlier() {
+            assertThat(MetricsEngine.compute(withRevenues("120", "150", "100", "100")).revenueGrowthYoY()).isNull();
+        }
+
+        @Test
+        void annualStatementIsNotTheYearAgoQuarter() {
+            CompanyFundamentals full = withRevenues("120", "150", "100", "100", "100");
+            List<IncomeStatement> income = new java.util.ArrayList<>(full.incomeStatements());
+            IncomeStatement yearAgo = income.get(4);
+            income.set(4, new IncomeStatement(yearAgo.periodEnd(), yearAgo.fiscalYear(), FiscalPeriod.FY,
+                    yearAgo.currency(), new BigDecimal("400"), null, null, null, null, null, null));
+            CompanyFundamentals withAnnual = new CompanyFundamentals(full.profile(), full.quote(), income,
+                    full.balanceSheets(), full.cashFlowStatements(), full.fetchedAt());
+            assertThat(MetricsEngine.compute(withAnnual).revenueGrowthYoY()).isNull();
+        }
+
+        @Test
+        void annualStatementFirstGivesNoGrowth() {
+            // an FY row 92 days after Q3 would pass the date checks, but a year is not comparable to a quarter
+            CompanyFundamentals full = withRevenues("400", "100", "100", "100", "100");
+            List<IncomeStatement> income = new java.util.ArrayList<>(full.incomeStatements());
+            IncomeStatement first = income.get(0);
+            income.set(0, new IncomeStatement(first.periodEnd(), first.fiscalYear(), FiscalPeriod.FY, first.currency(),
+                    first.revenue(), null, null, null, null, null, null));
+            CompanyFundamentals annualFirst = new CompanyFundamentals(full.profile(), full.quote(), income,
+                    full.balanceSheets(), full.cashFlowStatements(), full.fetchedAt());
+
+            ComputedMetrics m = MetricsEngine.compute(annualFirst);
+            assertThat(m.revenueGrowthQoQ()).isNull();
+            assertThat(m.revenueGrowthYoY()).isNull();
+        }
+
+        @Test
+        void quarterOverQuarterNeedsConsecutiveQuarters() {
+            CompanyFundamentals full = withRevenues("120", "150", "100", "100", "100");
+            List<IncomeStatement> gap = List.of(full.incomeStatements().get(0), full.incomeStatements().get(2));
+            CompanyFundamentals withGap = new CompanyFundamentals(full.profile(), full.quote(), gap,
+                    full.balanceSheets(), full.cashFlowStatements(), full.fetchedAt());
+            assertThat(MetricsEngine.compute(withGap).revenueGrowthQoQ()).isNull();
+        }
+
+        @Test
+        void epsSurpriseComesFromTheLatestEarningsRelease() {
+            EarningsReport latest = new EarningsReport("TEST", LATEST.plusDays(30), LATEST, 2026, null,
+                    d("1.10"), d("1.00"), null, null, null);
+            EarningsReport older = new EarningsReport("TEST", LATEST.minusDays(60), LATEST.minusMonths(3), 2026, null,
+                    d("0.50"), d("1.00"), null, null, null);
+            CompanyFundamentals fundamentals = new FundamentalsBuilder().build();
+
+            assertThat(MetricsEngine.compute(fundamentals, List.of(latest, older)).epsSurprise()).isEqualTo(d("0.1000"));
+
+            // a release the statements don't cover yet is ignored, so growth and surprise describe the same quarter
+            EarningsReport notInStatementsYet = new EarningsReport("TEST", LATEST.plusDays(120),
+                    LATEST.plusMonths(3), 2026, null, d("9.99"), d("1.00"), null, null, null);
+            assertThat(MetricsEngine.compute(fundamentals, List.of(notInStatementsYet, latest, older)).epsSurprise())
+                    .isEqualTo(d("0.1000"));
+            assertThat(MetricsEngine.compute(fundamentals, List.of()).epsSurprise()).isNull();
+            assertThat(MetricsEngine.compute(fundamentals).epsSurprise()).isNull();
+        }
+    }
+
+    @Nested
     class IncompleteHistory {
 
         @Test
@@ -361,7 +459,9 @@ class MetricsEngineTest {
                             ComputedMetrics::priceToSales, ComputedMetrics::priceToBook, ComputedMetrics::enterpriseValue,
                             ComputedMetrics::evToEbitda, ComputedMetrics::totalDebt, ComputedMetrics::netDebt,
                             ComputedMetrics::debtToEquity, ComputedMetrics::freeCashFlowTtm,
-                            ComputedMetrics::freeCashFlowMargin, ComputedMetrics::freeCashFlowYield)
+                            ComputedMetrics::freeCashFlowMargin, ComputedMetrics::freeCashFlowYield,
+                            ComputedMetrics::revenueGrowthQoQ, ComputedMetrics::revenueGrowthYoY,
+                            ComputedMetrics::epsSurprise)
                     .containsOnlyNulls();
         }
     }

@@ -3,6 +3,8 @@ package com.service.market_lens.metrics;
 import com.service.market_lens.marketdata.BalanceSheet;
 import com.service.market_lens.marketdata.CashFlowStatement;
 import com.service.market_lens.marketdata.CompanyFundamentals;
+import com.service.market_lens.marketdata.EarningsReport;
+import com.service.market_lens.marketdata.FiscalPeriod;
 import com.service.market_lens.marketdata.IncomeStatement;
 import com.service.market_lens.marketdata.Quote;
 import org.jspecify.annotations.Nullable;
@@ -13,8 +15,10 @@ import java.util.function.Function;
 
 import static com.service.market_lens.metrics.MetricsMath.add;
 import static com.service.market_lens.metrics.MetricsMath.divideByPositive;
+import static com.service.market_lens.metrics.MetricsMath.growth;
 import static com.service.market_lens.metrics.MetricsMath.isPositive;
 import static com.service.market_lens.metrics.MetricsMath.subtract;
+import static com.service.market_lens.metrics.MetricsMath.surprise;
 
 /**
  * Turns raw fundamentals into {@link ComputedMetrics}. Pure and stateless: no Spring, no I/O, no clock, no LLM.
@@ -28,11 +32,23 @@ public final class MetricsEngine {
     private MetricsEngine() {
     }
 
+    /** Metrics from fundamentals only; earnings-based metrics ({@code epsSurprise}) stay {@code null}. */
     public static ComputedMetrics compute(CompanyFundamentals fundamentals) {
+        return compute(fundamentals, List.of());
+    }
+
+    /**
+     * @param earnings reported earnings releases, newest first (as the market data port returns them); may be empty.
+     *                 Releases newer than the newest income statement are ignored
+     *                 ({@link EarningsComparator#alignTo}), so every metric describes the same quarter
+     */
+    public static ComputedMetrics compute(CompanyFundamentals fundamentals, List<EarningsReport> reported) {
         Quote quote = fundamentals.quote();
         List<IncomeStatement> income = fundamentals.incomeStatements();
         List<CashFlowStatement> cashFlow = fundamentals.cashFlowStatements();
         IncomeStatement latestIncome = income.isEmpty() ? null : income.getFirst();
+        List<EarningsReport> earnings =
+                EarningsComparator.alignTo(reported, latestIncome == null ? null : latestIncome.periodEnd());
         CashFlowStatement latestCashFlow = cashFlow.isEmpty() ? null : cashFlow.getFirst();
         BalanceSheet latestBalance = fundamentals.balanceSheets().isEmpty() ? null : fundamentals.balanceSheets().getFirst();
 
@@ -85,7 +101,32 @@ public final class MetricsEngine {
                 divideByPositive(totalDebt, equity),
                 freeCashFlowTtm,
                 sameTtmYear ? divideByPositive(freeCashFlowTtm, revenueTtm) : null,
-                divideByPositive(freeCashFlowTtm, valuationCap));
+                divideByPositive(freeCashFlowTtm, valuationCap),
+                revenueGrowthQoQ(income),
+                revenueGrowthYoY(income),
+                earnings.isEmpty() ? null : surprise(earnings.getFirst().epsActual(), earnings.getFirst().epsEstimate()));
+    }
+
+    private static @Nullable BigDecimal revenueGrowthQoQ(List<IncomeStatement> income) {
+        if (income.size() < 2 || income.get(0).period() == FiscalPeriod.FY || income.get(1).period() == FiscalPeriod.FY
+                || !Periods.consecutiveQuarters(income.get(0).periodEnd(), income.get(1).periodEnd())) {
+            return null;
+        }
+        return growth(income.get(0).revenue(), income.get(1).revenue());
+    }
+
+    /** Newest quarter vs the statement for the same quarter one year earlier, found by date (not by position). */
+    private static @Nullable BigDecimal revenueGrowthYoY(List<IncomeStatement> income) {
+        if (income.isEmpty() || income.getFirst().period() == FiscalPeriod.FY) {
+            return null; // a full year compared with a quarter would look like ~+300% growth
+        }
+        IncomeStatement latest = income.getFirst();
+        return income.stream()
+                .filter(s -> s.period() != FiscalPeriod.FY)
+                .filter(s -> Periods.oneYearApart(latest.periodEnd(), s.periodEnd()))
+                .findFirst()
+                .map(yearAgo -> growth(latest.revenue(), yearAgo.revenue()))
+                .orElse(null);
     }
 
     /** Vendor market cap, else price × shares outstanding. */
