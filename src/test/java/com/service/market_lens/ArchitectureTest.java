@@ -49,6 +49,22 @@ class ArchitectureTest {
             .should().dependOnClassesThat().resideInAnyPackage(
                     ROOT + ".api..", ROOT + ".analysis..", ROOT + ".metrics..", ROOT + ".config..");
 
+    /**
+     * The LLM feature is generic (prompt in, validated record out) and knows no other feature, so it can become its own
+     * module later (decision D6). Features use it only through its public interface.
+     */
+    @ArchTest
+    static final ArchRule aiKnowsNoOtherFeature = noClasses().that().resideInAPackage(ROOT + ".ai..")
+            .should().dependOnClassesThat().resideInAnyPackage(
+                    ROOT + ".analysis..", ROOT + ".metrics..", ROOT + ".marketdata..", ROOT + ".api..")
+            .because("ai must stay movable to its own module");
+
+    /** Vendor LLM types stay in the ai package, like market data vendor types stay in their adapter. */
+    @ArchTest
+    static final ArchRule springAiStaysInAi = noClasses().that().resideOutsideOfPackage(ROOT + ".ai..")
+            .should().dependOnClassesThat().resideInAnyPackage("org.springframework.ai..", "com.anthropic..")
+            .because("features call the LLM through ai.StructuredOutputClient only");
+
     /** Nothing depends on the web layer. */
     @ArchTest
     static final ArchRule nothingDependsOnApi = noClasses().that().resideOutsideOfPackage(ROOT + ".api..")

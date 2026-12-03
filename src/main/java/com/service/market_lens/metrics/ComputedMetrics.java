@@ -48,7 +48,8 @@ import java.util.Objects;
  *                               so this is the growth that is scored. {@code null} unless that quarter is present and
  *                               its revenue positive
  * @param epsSurprise            latest reported EPS vs its estimate, (actual − estimate) ÷ |estimate| (fraction);
- *                               {@code null} without earnings data or estimate
+ *                               {@code null} without earnings data or estimate, or when the newest release is not for
+ *                               the newest statement quarter ({@code latestPeriodEnd})
  */
 public record ComputedMetrics(
         String ticker,

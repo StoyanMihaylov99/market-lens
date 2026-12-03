@@ -5,6 +5,18 @@ spring:
     import:                                  # model tuning, not deployment config
       - classpath:scoring.yaml               # scoring thresholds and weights
       - classpath:market-context.yaml        # indices and trend/volatility labels
+  ai:
+    model:
+      chat: ${LLM_PROVIDER:ollama}           # which LLM: ollama (local, default) or anthropic (Claude); exactly one is active
+    anthropic:
+      api-key: ${LLM_API_KEY:}               # Anthropic API key; only needed when LLM_PROVIDER=anthropic
+      chat:
+        model: ${LLM_MODEL:claude-opus-5-5}
+        max-tokens: 16000                    # includes Claude's thinking tokens; the JSON answer itself is small
+    ollama:
+      base-url: ${OLLAMA_BASE_URL:http://localhost:11434}
+      chat:
+        model: ${LLM_MODEL:llama3.2}
   data:
     redis:                                   # used once the Redis starter is added (Phase 7)
       host: ${REDIS_HOST:localhost}
@@ -42,8 +54,9 @@ marketlens:
       connect-timeout: 5s
       read-timeout: 30s                      # 10s was too short: SMA / TIME_SERIES_DAILY took longer (2026-12-02)
       min-request-interval: 12s              # free tier rejects bursts (1s was too short); 25/day cap → caching (Phase 7)
-  llm:
-    model: ${LLM_MODEL:llama3.2}             # default fits a local Ollama model
-    api-key: ${LLM_API_KEY:}
+  ai:                                       # bound to AiProperties (ai): how the LLM is called
+    max-attempts: 3                          # invalid output is retried with the problems as feedback
+    anthropic-effort: medium                 # Claude: effort replaces temperature (current models reject temperature)
+    ollama-temperature: 0.1                  # local models: low temperature for stable, factual output
   cache:
     analysis-ttl: ${CACHE_TTL_MINUTES:60}m   # Duration: "60m" = 60 minutes

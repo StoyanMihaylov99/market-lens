@@ -13,26 +13,19 @@ import java.time.Duration;
  * <p>
  * Validated at startup: an invalid value stops the app with a clear error instead of failing later at runtime.
  * API keys are optional at startup so the app (and CI) can run without secrets; the components that need a key
- * check it when they are used.
+ * check it when they are used. LLM settings are Spring AI's own ({@code spring.ai.*}) plus {@code marketlens.ai}
+ * ({@link com.service.market_lens.ai.AiProperties}, owned by the {@code ai} feature).
  */
 @Validated
 @ConfigurationProperties(prefix = "marketlens")
 public record MarketLensProperties(
         @Valid @NotNull MarketData marketData,
-        @Valid @NotNull Llm llm,
         @Valid @NotNull Cache cache) {
 
     public record MarketData(@NotBlank String provider, String apiKey) {
         @Override
         public String toString() {
             return "MarketData[provider=" + provider + ", apiKey=" + mask(apiKey) + "]";
-        }
-    }
-
-    public record Llm(@NotBlank String model, String apiKey) {
-        @Override
-        public String toString() {
-            return "Llm[model=" + model + ", apiKey=" + mask(apiKey) + "]";
         }
     }
 

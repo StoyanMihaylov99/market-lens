@@ -428,6 +428,17 @@ class MetricsEngineTest {
             assertThat(MetricsEngine.compute(fundamentals, List.of()).epsSurprise()).isNull();
             assertThat(MetricsEngine.compute(fundamentals).epsSurprise()).isNull();
         }
+
+        @Test
+        void staleReleaseIsNotScored() {
+            // the newest quarter is in the statements but has no reported EPS yet (dropped by the mapper):
+            // the previous quarter's surprise must not be graded next to the newest quarter's figures
+            EarningsReport older = new EarningsReport("TEST", LATEST.minusDays(60), LATEST.minusMonths(3), 2026, null,
+                    d("0.50"), d("1.00"), null, null, null);
+            CompanyFundamentals fundamentals = new FundamentalsBuilder().build();
+
+            assertThat(MetricsEngine.compute(fundamentals, List.of(older)).epsSurprise()).isNull();
+        }
     }
 
     @Nested

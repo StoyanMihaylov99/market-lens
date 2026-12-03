@@ -24,8 +24,10 @@ import java.util.List;
  * <ul>
  *   <li>rate limit → {@link ProviderRateLimitedException} (HTTP 503 with {@code Retry-After});</li>
  *   <li>outage → {@link ProviderUnavailableException} (HTTP 503);</li>
- *   <li>every symbol unknown to the provider → {@link IllegalStateException}: a configuration error, HTTP 500, not a
- *       404 for a ticker the client never sent.</li>
+ *   <li>no data for any index ({@link TickerNotFoundException} everywhere) → {@link ProviderUnavailableException}
+ *       (HTTP 503), not a 404 for a ticker the client never sent. The adapter raises "not found" both for an unknown
+ *       symbol and for an empty answer, so it cannot be told apart from a temporary gap here; a wrong symbol shows up
+ *       as a WARN on every request.</li>
  * </ul>
  * After a rate limit the remaining indices are not requested: the quota is gone, they would only fail more slowly.
  */
@@ -45,8 +47,7 @@ public class MarketContextService {
     }
 
     /**
-     * @throws MarketDataException   if no configured index could be fetched because of the provider
-     * @throws IllegalStateException if every configured symbol is unknown to the provider
+     * @throws MarketDataException if no configured index could be fetched
      */
     public MarketContext overview() {
         List<IndexMetrics> available = new ArrayList<>();
@@ -63,8 +64,8 @@ public class MarketContextService {
                 var snapshot = provider.getIndices(List.of(index.symbol())).getFirst();
                 available.add(MarketContextEngine.analyze(snapshot, index.name(), thresholds));
             } catch (TickerNotFoundException e) {
-                log.error("Index symbol {} is unknown to the market data provider; check marketlens.market-context.indices",
-                        index.symbol());
+                log.warn("No data for index {} (unknown symbol or empty provider answer; if it persists, check "
+                        + "marketlens.market-context.indices)", index.symbol());
                 unavailable.add(index.symbol());
             } catch (MarketDataException e) {
                 log.warn("Index {} unavailable, continuing without it: {}", index.symbol(), e.getMessage());
@@ -80,7 +81,7 @@ public class MarketContextService {
             if (firstProviderFailure != null) {
                 throw firstProviderFailure;
             }
-            throw new IllegalStateException("No configured index symbol is known to the market data provider: " + unavailable);
+            throw new ProviderUnavailableException("market-data", "no data for any configured index " + unavailable, null);
         }
         return MarketContextEngine.summarize(available, unavailable);
     }

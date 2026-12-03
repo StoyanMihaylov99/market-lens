@@ -104,7 +104,20 @@ public final class MetricsEngine {
                 divideByPositive(freeCashFlowTtm, valuationCap),
                 revenueGrowthQoQ(income),
                 revenueGrowthYoY(income),
-                earnings.isEmpty() ? null : surprise(earnings.getFirst().epsActual(), earnings.getFirst().epsEstimate()));
+                epsSurprise(earnings, latestIncome));
+    }
+
+    /**
+     * Surprise of the release for the <b>same quarter</b> as the newest income statement. {@code alignTo} drops newer
+     * releases; an older one (the newest quarter has no reported EPS yet) would grade a stale quarter next to
+     * current figures, so it gives {@code null} and the EPS surprise rule is skipped.
+     */
+    private static @Nullable BigDecimal epsSurprise(List<EarningsReport> earnings, @Nullable IncomeStatement latestIncome) {
+        if (earnings.isEmpty() || latestIncome == null
+                || !latestIncome.periodEnd().equals(earnings.getFirst().periodEnd())) {
+            return null;
+        }
+        return surprise(earnings.getFirst().epsActual(), earnings.getFirst().epsEstimate());
     }
 
     private static @Nullable BigDecimal revenueGrowthQoQ(List<IncomeStatement> income) {

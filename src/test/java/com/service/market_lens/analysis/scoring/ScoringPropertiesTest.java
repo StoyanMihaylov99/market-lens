@@ -50,6 +50,7 @@ class ScoringPropertiesTest {
             "marketlens.scoring.recommendation.sell=65",               // sell must be below buy
             "marketlens.scoring.recommendation.buy=101",
             "marketlens.scoring.confidence.medium=0.9",                // medium must be below high
+            "marketlens.scoring.confidence.medium=0",                  // no rule run must be LOW
             "marketlens.scoring.confidence.high=1.5",
             "marketlens.scoring.valuation.fair=40",                    // cheap < fair < expensive
             "marketlens.scoring.valuation.cheap=0",

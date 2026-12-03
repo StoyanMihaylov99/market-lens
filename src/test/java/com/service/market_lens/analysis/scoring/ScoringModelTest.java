@@ -36,14 +36,22 @@ class ScoringModelTest {
     @ParameterizedTest(name = "score {0}")
     @CsvSource({"-1", "101"})
     void scoreValueMustBeWithinRange(int value) {
-        assertThatThrownBy(() -> new Score(value, Recommendation.HOLD, Confidence.LOW, BigDecimal.ZERO, List.of()))
+        assertThatThrownBy(() -> new Score(value, Recommendation.INSUFFICIENT_DATA, Confidence.LOW, BigDecimal.ZERO, List.of()))
                 .isInstanceOf(IllegalArgumentException.class);
+    }
+
+    @ParameterizedTest(name = "{0} with {1}")
+    @CsvSource({"HOLD, LOW", "BUY, LOW", "INSUFFICIENT_DATA, MEDIUM", "INSUFFICIENT_DATA, HIGH"})
+    void insufficientDataGoesWithLowConfidenceOnly(Recommendation recommendation, Confidence confidence) {
+        assertThatThrownBy(() -> new Score(50, recommendation, confidence, BigDecimal.ONE, List.of()))
+                .isInstanceOf(IllegalArgumentException.class)
+                .hasMessageContaining("INSUFFICIENT_DATA");
     }
 
     @Test
     void scoreRulesAreImmutableCopies() {
         List<RuleResult> rules = new ArrayList<>(List.of(RuleResult.skipped("r", 10, "x")));
-        Score score = new Score(null, Recommendation.HOLD, Confidence.LOW, BigDecimal.ZERO, rules);
+        Score score = new Score(null, Recommendation.INSUFFICIENT_DATA, Confidence.LOW, BigDecimal.ZERO, rules);
         rules.clear();
         assertThat(score.rules()).hasSize(1);
         assertThatThrownBy(() -> score.rules().clear()).isInstanceOf(UnsupportedOperationException.class);
