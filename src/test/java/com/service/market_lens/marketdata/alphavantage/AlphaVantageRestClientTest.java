@@ -28,7 +28,6 @@ class AlphaVantageRestClientTest {
                 Duration.ZERO);
         var app = new MarketLensProperties(
                 new MarketLensProperties.MarketData(AlphaVantageConfiguration.PROVIDER, apiKey),
-                new MarketLensProperties.Llm("llama3.2", null),
                 new MarketLensProperties.Cache(Duration.ofMinutes(60)));
         return new AlphaVantageConfiguration().alphaVantageRestClient(RestClient.builder(), props, app);
     }

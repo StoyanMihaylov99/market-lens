@@ -111,13 +111,13 @@ class MarketContextServiceTest {
     }
 
     @Test
-    void everySymbolUnknownIsAConfigurationError() {
+    void noDataForAnyIndexIsUnavailableNotNotFound() {
         when(provider.getIndices(List.of("SPY"))).thenThrow(new TickerNotFoundException("SPY"));
         when(provider.getIndices(List.of("QQQ"))).thenThrow(new TickerNotFoundException("QQQ"));
         when(provider.getIndices(List.of("DIA"))).thenThrow(new TickerNotFoundException("DIA"));
 
         assertThatThrownBy(service::overview)
-                .isInstanceOf(IllegalStateException.class)
+                .isInstanceOf(ProviderUnavailableException.class) // 503, retryable; not 404 or 500
                 .hasMessageContaining("[SPY, QQQ, DIA]");
     }
 }

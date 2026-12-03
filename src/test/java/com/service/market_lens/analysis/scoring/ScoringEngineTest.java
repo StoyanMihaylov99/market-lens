@@ -95,16 +95,16 @@ class ScoringEngineTest {
             assertThat(score.coverage()).isEqualTo(new BigDecimal("0.3333"));
             assertThat(score.confidence()).isEqualTo(Confidence.LOW);
             assertThat(score.value()).isEqualTo(100);
-            assertThat(score.recommendation()).isEqualTo(Recommendation.HOLD);
+            assertThat(score.recommendation()).isEqualTo(Recommendation.INSUFFICIENT_DATA);
         }
 
         @Test
-        void lowConfidenceAlwaysHolds() {
-            // one strong rule alone would be 100 = BUY, but 1 of 6 rules is too little evidence
+        void lowConfidenceIsInsufficientData() {
+            // one strong rule alone would be 100 = BUY, but 1 of 6 rules is too little evidence (decision D7)
             Score score = engine.score(metrics().debtToEquity("0.1").build());
             assertThat(score.value()).isEqualTo(100);
             assertThat(score.confidence()).isEqualTo(Confidence.LOW);
-            assertThat(score.recommendation()).isEqualTo(Recommendation.HOLD);
+            assertThat(score.recommendation()).isEqualTo(Recommendation.INSUFFICIENT_DATA);
         }
     }
 
@@ -112,12 +112,12 @@ class ScoringEngineTest {
     class NoInputs {
 
         @Test
-        void nothingToScoreGivesNoValueLowConfidenceAndHold() {
+        void nothingToScoreGivesNoValueLowConfidenceAndInsufficientData() {
             Score score = engine.score(metrics().build());
             assertThat(score.value()).isNull();
             assertThat(score.coverage()).isEqualTo(new BigDecimal("0.0000"));
             assertThat(score.confidence()).isEqualTo(Confidence.LOW);
-            assertThat(score.recommendation()).isEqualTo(Recommendation.HOLD);
+            assertThat(score.recommendation()).isEqualTo(Recommendation.INSUFFICIENT_DATA);
             assertThat(score.rules()).hasSize(6).noneMatch(RuleResult::applied);
         }
 
@@ -126,7 +126,7 @@ class ScoringEngineTest {
             Score score = engineOf().score(metrics().build());
             assertThat(score.value()).isNull();
             assertThat(score.coverage()).isEqualTo(new BigDecimal("0.0000"));
-            assertThat(score.recommendation()).isEqualTo(Recommendation.HOLD);
+            assertThat(score.recommendation()).isEqualTo(Recommendation.INSUFFICIENT_DATA);
         }
     }
 

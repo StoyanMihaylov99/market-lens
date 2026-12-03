@@ -21,7 +21,6 @@ class MarketLensPropertiesTest {
             .withUserConfiguration(Config.class)
             .withPropertyValues(
                     "marketlens.market-data.provider=alphavantage",
-                    "marketlens.llm.model=llama3.2",
                     "marketlens.cache.analysis-ttl=60m");
 
     @Test
@@ -53,11 +52,10 @@ class MarketLensPropertiesTest {
     @Test
     void toStringNeverPrintsApiKeys() {
         runner.withPropertyValues(
-                        "marketlens.market-data.api-key=secret-market-key",
-                        "marketlens.llm.api-key=secret-llm-key")
+                        "marketlens.market-data.api-key=secret-market-key")
                 .run(context -> {
                     var text = context.getBean(MarketLensProperties.class).toString();
-                    assertThat(text).doesNotContain("secret-market-key", "secret-llm-key").contains("****");
+                    assertThat(text).doesNotContain("secret-market-key").contains("****");
                 });
     }
 }

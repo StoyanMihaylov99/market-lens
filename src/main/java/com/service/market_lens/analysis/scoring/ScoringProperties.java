@@ -41,9 +41,12 @@ record ScoringProperties(
         }
     }
 
-    /** Coverage = share of rules that could run. At or above {@code high} → HIGH; at or above {@code medium} → MEDIUM. */
+    /**
+     * Coverage = share of rules that could run. At or above {@code high} → HIGH; at or above {@code medium} → MEDIUM.
+     * {@code medium} must be positive: with no rule run, confidence has to be LOW (→ INSUFFICIENT_DATA).
+     */
     record ConfidenceThresholds(@NotNull @DecimalMin("0") @DecimalMax("1") BigDecimal high,
-                                @NotNull @DecimalMin("0") @DecimalMax("1") BigDecimal medium) {
+                                @NotNull @DecimalMin(value = "0", inclusive = false) @DecimalMax("1") BigDecimal medium) {
         ConfidenceThresholds {
             requireAscending("confidence", medium, high);
         }

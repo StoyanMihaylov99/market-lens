@@ -2,6 +2,7 @@ package com.service.market_lens.analysis.scoring;
 
 import com.service.market_lens.metrics.ComputedMetrics;
 import com.service.market_lens.metrics.EarningsThresholds;
+import org.jspecify.annotations.Nullable;
 
 import java.math.BigDecimal;
 import java.math.RoundingMode;
@@ -77,9 +78,9 @@ public final class ScoringEngine {
         return coverage.compareTo(confidence.medium()) >= 0 ? Confidence.MEDIUM : Confidence.LOW;
     }
 
-    private Recommendation recommendationFor(Integer value, Confidence level) {
+    private Recommendation recommendationFor(@Nullable Integer value, Confidence level) {
         if (value == null || level == Confidence.LOW) {
-            return Recommendation.HOLD;
+            return Recommendation.INSUFFICIENT_DATA; // decision D7: no view on a fraction of the model
         }
         if (value >= recommendation.buy()) {
             return Recommendation.BUY;

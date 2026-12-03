@@ -35,7 +35,7 @@ For a given ticker (e.g. `AAPL`), MarketLens:
 2. **Fetches the last two earnings reports** (quarter-over-quarter comparison, beats/misses vs. estimates, notable changes)
 3. **Adds market context** (major indices such as S&P 500, Nasdaq, Dow; trend and volatility)
 4. **Summarizes everything with an LLM** and returns:
-   - a recommendation: `BUY`, `HOLD` or `SELL`
+   - a recommendation: `BUY`, `HOLD` or `SELL` (or `INSUFFICIENT_DATA` when too little data could be scored)
    - a confidence level
    - bullish and bearish factors
    - key risks
@@ -136,6 +136,14 @@ docker compose up -d redis
 ./mvnw spring-boot:run
 ```
 
+### LLM: local or hosted
+
+The analysis endpoint needs an LLM. By default the app uses a local [Ollama](https://ollama.com) model
+(`ollama serve`, then `ollama pull llama3.2`); inside Docker it reaches Ollama on the host via
+`host.docker.internal`. For Claude, set `LLM_PROVIDER=anthropic`, `LLM_MODEL=claude-opus-5-5` and `LLM_API_KEY` in
+`.env`. Claude calls are billed per token. Small local models write weaker text; the number check below keeps them
+honest but can make them need several attempts.
+
 ### Run with mock data (no API key needed)
 
 Alpha Vantage's free tier allows only 25 requests per day, so for demos and day-to-day work the app can talk to a
@@ -147,6 +155,7 @@ docker compose -f compose.yaml -f compose.mock.yaml up --build
 
 curl http://localhost:8080/api/v1/companies/AAPL/fundamentals    # also: PLUG
 curl http://localhost:8080/api/v1/market/overview                # SPY only in mock mode
+curl http://localhost:8080/api/v1/analysis/AAPL                  # needs an LLM (see above)
 ```
 
 `compose.mock.yaml` adds the WireMock service and switches the app to the `mock` Spring profile
@@ -171,8 +180,10 @@ curl http://localhost:8080/api/v1/analysis/AAPL
 |---|---|---|
 | `MARKET_DATA_API_KEY` | Market data provider key | `abc123` |
 | `MARKET_DATA_PROVIDER` | Provider implementation to use | `alphavantage` |
-| `LLM_API_KEY` | LLM provider key | `sk-...` |
-| `LLM_MODEL` | Model name | `your-model-id` |
+| `LLM_PROVIDER` | `ollama` (local, default) or `anthropic` (Claude) | `anthropic` |
+| `LLM_MODEL` | Model for that provider; defaults `llama3.2` / `claude-opus-5-5` | `claude-opus-5-5` |
+| `LLM_API_KEY` | Anthropic API key (only for `anthropic`) | `sk-ant-...` |
+| `OLLAMA_BASE_URL` | Ollama address when the app runs on the host (compose sets the container value) | `http://localhost:11434` |
 | `REDIS_HOST` / `REDIS_PORT` | Redis connection | `redis` / `6379` |
 | `CACHE_TTL_MINUTES` | Cache lifetime for analysis results | `60` |
 
@@ -185,30 +196,39 @@ thresholds live under `marketlens.market-context` in `src/main/resources/market-
 
 ### `GET /api/v1/analysis/{ticker}`
 
-Example response:
+The full analysis. Every number, the score, the confidence and the market labels come from code (identical to
+`/fundamentals` and `/market/overview`); the LLM only writes the text fields and may move the rule-based
+recommendation by **one step** (BUY ↔ HOLD ↔ SELL), with a `deviationReason`. `INSUFFICIENT_DATA` (too few rules had
+data) is never changed. The text is checked in code: wrong recommendation moves and numbers that don't appear in the
+data are rejected and the model is asked again (up to 3 attempts), otherwise the call fails with `502`.
 
 ```json
 {
   "ticker": "AAPL",
   "recommendation": "HOLD",
-  "confidence": "MEDIUM",
-  "score": 58,
-  "metrics": {
-    "peRatio": 29.4,
-    "debtToEquity": 1.8,
-    "freeCashFlow": 98500000000,
-    "revenueGrowthQoQ": 0.03,
-    "epsSurprise": 0.04
-  },
-  "bullishFactors": ["Consistent free cash flow", "Earnings beat estimates"],
-  "bearishFactors": ["Valuation above sector average"],
-  "risks": ["Slowing revenue growth", "Elevated market volatility"],
-  "marketContext": "Major indices are in an uptrend with moderate volatility.",
+  "baseRecommendation": "HOLD",
+  "deviationReason": null,
+  "confidence": "HIGH",
+  "score": 63,
+  "coverage": 1.0000,
+  "metrics": { "priceToEarnings": 38.6537, "netMargin": 0.2760, "revenueGrowthYoY": 0.1172, "…": "…" },
+  "earnings": { "epsSurprise": 0.0354, "epsOutcome": "BEAT", "…": "…" },
+  "rules": [ { "rule": "valuation", "applied": true, "points": 0, "maxPoints": 10, "rationale": "P/E 38.6537 is above 35" }, "…" ],
+  "market": { "overallTrend": "DOWNTREND", "overallVolatility": "MODERATE", "description": "…", "unavailable": [], "asOf": "2026-11-19" },
+  "bullishFactors": ["Revenue growth YoY +11.72%", "EPS surprise +3.54% (BEAT)"],
+  "bearishFactors": ["P/E ratio is above 35"],
+  "risks": ["The P/E ratio is high", "The revenue growth rate may slow down"],
+  "marketContext": "The broad market is in a downtrend.",
   "summary": "…",
-  "generatedAt": "2026-11-12T21:00:00Z",
-  "disclaimer": "Not financial advice."
+  "dataAsOf": "2026-11-20T12:00:00Z",
+  "generatedAt": "2026-12-03T09:20:00Z",
+  "disclaimer": "For information only. … Not financial advice."
 }
 ```
+
+Errors: `400` invalid ticker, `404` unknown ticker, `503` market data unavailable, `502` the LLM failed or never
+produced a valid answer. Not cached yet (Phase 7): one call costs the fundamentals and market-overview provider requests
+plus one to three LLM calls.
 
 ### Other endpoints
 
@@ -224,7 +244,7 @@ Deterministic part of the analysis: metrics computed in Java from the latest sta
 a comparison of the two latest earnings releases, and a 0–100 score from six configurable rules (valuation, leverage,
 cash flow, profitability, year-over-year revenue growth, EPS surprise). Ratios and fractions have 4 decimal places; fractions are decimals
 (`0.2760` = 27.60%). A metric whose inputs are missing or meaningless (e.g. P/E with losses) is `null`.
-A rule without inputs is skipped: it lowers `coverage` and `confidence`, not the score. `LOW` confidence always gives `HOLD`.
+A rule without inputs is skipped: it lowers `coverage` and `confidence`, not the score. `LOW` confidence (fewer than half the rules ran) gives `INSUFFICIENT_DATA` instead of a view: missing data is a gap in the source, not a reason to buy or sell.
 Quarter-over-quarter figures are shown as reported (they include seasonality); growth is scored year over year.
 `notableChanges` lists margin swings, net income sign flips and YoY growth acceleration/deceleration as numbers
 (`type`, `previous`, `latest`).

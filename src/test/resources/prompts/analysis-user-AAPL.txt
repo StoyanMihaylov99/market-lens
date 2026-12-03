@@ -1,0 +1,37 @@
+Company: AAPL
+Latest quarter ends: 2026-09-30
+Data fetched: 2026-11-20T12:00:00Z
+
+## Rule-based score (computed by code)
+Score: 63/100, recommendation HOLD, confidence HIGH (6 of 6 rules had data)
+- valuation: 0/10 points. P/E 38.6537 is above 35
+- leverage: 7/10 points. Debt-to-equity 0.7147 is at or below 1
+- cash-flow: 4/10 points. FCF yield 2.66% is positive but below 3.00%
+- profitability: 10/10 points. Net margin 27.60% is at or above 20.00%
+- growth: 10/10 points. Revenue growth YoY 11.72% is at or above 10.00%
+- eps-surprise: 7/10 points. EPS surprise 3.54% is a beat (above 2.00%)
+
+## Metrics (trailing twelve months unless noted)
+- Price: 349.21
+- Market cap: 5.11 trillion USD
+- Revenue: 478.83 billion USD; latest quarter 114.48 billion USD
+- Net income: 132.18 billion USD; latest quarter 30.71 billion USD
+- EPS (GAAP): 9.03
+- Net margin: 27.60%
+- P/E: 38.65; P/S: 10.67; P/B: 45.58; EV/EBITDA: 30.05
+- Debt-to-equity: 0.71; total debt 80.11 billion USD; net debt 43.81 billion USD (negative = net cash)
+- Free cash flow: 136.06 billion USD; margin 28.41%; yield 2.66%
+- Revenue growth: year over year +11.72%; quarter over quarter +4.62% (includes seasonality)
+
+## Latest two earnings releases
+- Latest: quarter ending 2026-09-30, reported 2026-11-02, EPS 2.05 vs estimate 1.98
+- Previous: quarter ending 2026-06-30, reported 2026-07-30, EPS 2.02 vs estimate 1.88
+- EPS surprise: +3.54% (BEAT); revenue surprise: n/a
+- Quarter over quarter: revenue +4.62%, EPS +1.49%, net income +3.10%
+
+## Market context
+The broad market is in a downtrend (1 of 1 index); volatility is moderate. No data for QQQ.
+- S&P 500 (SPY): DOWNTREND, -1.96% vs 200-day average, volatility 23.45% (MODERATE)
+
+## Task
+The rule-based recommendation is HOLD. Keep it, or move one step (to BUY or SELL) only with a concrete reason from the data above in deviationReason. If you keep it, leave deviationReason empty.

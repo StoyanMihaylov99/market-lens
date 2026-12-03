@@ -14,10 +14,10 @@ marketlens:
   scoring:
     recommendation:
       buy: 65                                # score >= 65 → BUY
-      sell: 40                               # score <= 40 → SELL; LOW confidence always → HOLD
+      sell: 40                               # score <= 40 → SELL; LOW confidence → INSUFFICIENT_DATA
     confidence:                              # coverage = share of rules that had enough data to run
       high: 0.8
-      medium: 0.5
+      medium: 0.5                            # must be > 0; below → LOW
     valuation:                               # GAAP P/E: <= cheap strong, <= fair good, <= expensive weak, above poor
       max-points: 10                         # max-points = rule weight; equal weights for now (decision D4)
       cheap: 15

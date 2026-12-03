@@ -1,5 +1,6 @@
 package com.service.market_lens.api;
 
+import com.service.market_lens.ai.LlmException;
 import com.service.market_lens.marketdata.MarketDataException;
 import com.service.market_lens.marketdata.ProviderRateLimitedException;
 import com.service.market_lens.marketdata.ProviderUnavailableException;
@@ -47,6 +48,14 @@ class ApiExceptionHandler extends ResponseEntityExceptionHandler {
                         "The market data provider is not responding. Try again later.", null);
             }
         };
+    }
+
+    /** The LLM failed or kept returning invalid output: an upstream problem, so 502. Details stay in the log. */
+    @ExceptionHandler(LlmException.class)
+    ResponseEntity<ProblemDetail> llm(LlmException exception) {
+        log.warn("Analysis failed: {}", exception.getMessage(), exception.getCause());
+        return problem(HttpStatus.BAD_GATEWAY, "Analysis failed",
+                "The language model did not produce a valid analysis. Try again later.", null);
     }
 
     /** {@code Retry-After} is in whole seconds; round up so obeying clients never retry too early. At least 1. */

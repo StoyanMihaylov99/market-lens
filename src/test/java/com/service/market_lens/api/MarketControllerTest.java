@@ -72,8 +72,8 @@ class MarketControllerTest {
     }
 
     @Test
-    void configurationErrorIsGeneric500() {
-        when(service.overview()).thenThrow(new IllegalStateException("No configured index symbol is known: [SPY]"));
+    void unexpectedErrorIsGeneric500() {
+        when(service.overview()).thenThrow(new IllegalStateException("boom"));
 
         assertThat(mvc.get().uri(URL))
                 .hasStatus(500)
