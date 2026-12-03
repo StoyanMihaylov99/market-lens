@@ -1,0 +1,18 @@
+# Market context (GET /api/v1/market/overview): which indices to report and how to label them.
+# Imported by application.yaml (spring.config.import), like scoring.yaml. Fractions are decimals (0.01 = 1%).
+
+marketlens:
+  market-context:                            # bound to MarketContextProperties (analysis)
+    indices:                                 # display order; each costs 2 provider calls (uncached until Phase 7)
+      # Real index symbols (SPX, COMP, DJI, VIX) are premium on Alpha Vantage; the free tier uses ETF proxies.
+      - symbol: SPY
+        name: S&P 500 (SPY)
+      - symbol: QQQ
+        name: Nasdaq-100 (QQQ)
+      - symbol: DIA
+        name: Dow Jones Industrial Average (DIA)
+    trend-band: 0.01                         # price within ±1% of a moving average counts as "at" it → SIDEWAYS
+    volatility:                              # annualized std-dev of daily returns (√252)
+      window: 20                             # daily returns (about one trading month); free tier history = 100 closes
+      low: 0.15                              # below 15% → LOW
+      high: 0.25                             # 25% and above → HIGH; in between → MODERATE

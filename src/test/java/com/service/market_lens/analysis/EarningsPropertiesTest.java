@@ -17,7 +17,7 @@ import static org.assertj.core.api.Assertions.assertThat;
 class EarningsPropertiesTest {
 
     @Configuration
-    @EnableConfigurationProperties(EarningsProperties.class)
+    @EnableConfigurationProperties({EarningsProperties.class, MarketContextProperties.class})
     static class Config {
     }
 

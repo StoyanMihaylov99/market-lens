@@ -16,6 +16,7 @@ import com.service.market_lens.marketdata.alphavantage.AlphaVantageDtos.Statemen
 import com.service.market_lens.marketdata.alphavantage.AlphaVantageDtos.SymbolSearchResponse;
 import com.service.market_lens.marketdata.alphavantage.AlphaVantageDtos.TimeSeriesDailyResponse;
 import org.jspecify.annotations.Nullable;
+import org.springframework.core.NestedExceptionUtils;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.HttpStatusCode;
 import org.springframework.web.client.RestClient;
@@ -141,8 +142,10 @@ final class AlphaVantageMarketDataProvider implements MarketDataProvider {
                     })
                     .body(String.class);
         } catch (RestClientException e) {
-            // timeouts, connection failures, unreadable responses. The URI in e's message has no API key.
-            throw new ProviderUnavailableException(PROVIDER, "request failed for " + function, e);
+            // timeouts, connection failures, unreadable responses. Only the root cause's class name goes into the
+            // message (e.g. "HttpTimeoutException"), never its text, so a URL can never end up in a log line.
+            throw new ProviderUnavailableException(PROVIDER, "request failed for " + function + " ("
+                    + NestedExceptionUtils.getMostSpecificCause(e).getClass().getSimpleName() + ")", e);
         }
 
         JsonNode body;

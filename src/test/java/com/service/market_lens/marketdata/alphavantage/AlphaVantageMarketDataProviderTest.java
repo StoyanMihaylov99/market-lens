@@ -211,6 +211,7 @@ class AlphaVantageMarketDataProviderTest {
 
         assertThatThrownBy(() -> slow.getFundamentals("AAPL"))
                 .isInstanceOf(ProviderUnavailableException.class)
+                .hasMessageMatching(".*request failed for GLOBAL_QUOTE \\(\\w*Timeout\\w*\\)") // cause named in logs
                 .satisfies(e -> {
                     for (Throwable t = e; t != null; t = t.getCause()) {
                         assertThat(String.valueOf(t.getMessage())).doesNotContain(KEY);

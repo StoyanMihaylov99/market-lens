@@ -8,3 +8,7 @@ marketlens:
     alphavantage:
       base-url: ${WIREMOCK_URL:http://wiremock:8080}   # inside compose; for a host-run app: WIREMOCK_URL=http://localhost:8089
       min-request-interval: 0s                         # no quota to protect
+  market-context:
+    indices:                                           # only SPY is recorded; others would be "unknown ticker"
+      - symbol: SPY
+        name: S&P 500 (SPY)

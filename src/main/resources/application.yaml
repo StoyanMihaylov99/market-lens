@@ -2,7 +2,9 @@ spring:
   application:
     name: market-lens
   config:
-    import: classpath:scoring.yaml           # scoring thresholds and weights (model tuning, not deployment config)
+    import:                                  # model tuning, not deployment config
+      - classpath:scoring.yaml               # scoring thresholds and weights
+      - classpath:market-context.yaml        # indices and trend/volatility labels
   data:
     redis:                                   # used once the Redis starter is added (Phase 7)
       host: ${REDIS_HOST:localhost}
@@ -38,7 +40,7 @@ marketlens:
     alphavantage:                            # bound to AlphaVantageProperties; used when provider=alphavantage
       base-url: https://www.alphavantage.co  # the mock profile points this at WireMock
       connect-timeout: 5s
-      read-timeout: 10s
+      read-timeout: 30s                      # 10s was too short: SMA / TIME_SERIES_DAILY took longer (2026-12-02)
       min-request-interval: 12s              # free tier rejects bursts (1s was too short); 25/day cap → caching (Phase 7)
   llm:
     model: ${LLM_MODEL:llama3.2}             # default fits a local Ollama model

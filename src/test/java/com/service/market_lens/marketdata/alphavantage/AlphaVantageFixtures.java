@@ -2,13 +2,16 @@ package com.service.market_lens.marketdata.alphavantage;
 
 import com.service.market_lens.marketdata.CompanyFundamentals;
 import com.service.market_lens.marketdata.EarningsReport;
+import com.service.market_lens.marketdata.IndexSnapshot;
 import com.service.market_lens.marketdata.alphavantage.AlphaVantageDtos.EarningsResponse;
 import com.service.market_lens.marketdata.alphavantage.AlphaVantageDtos.BalanceReport;
 import com.service.market_lens.marketdata.alphavantage.AlphaVantageDtos.CashFlowReport;
 import com.service.market_lens.marketdata.alphavantage.AlphaVantageDtos.GlobalQuoteResponse;
 import com.service.market_lens.marketdata.alphavantage.AlphaVantageDtos.IncomeReport;
+import com.service.market_lens.marketdata.alphavantage.AlphaVantageDtos.SmaResponse;
 import com.service.market_lens.marketdata.alphavantage.AlphaVantageDtos.StatementsResponse;
 import com.service.market_lens.marketdata.alphavantage.AlphaVantageDtos.SymbolSearchResponse;
+import com.service.market_lens.marketdata.alphavantage.AlphaVantageDtos.TimeSeriesDailyResponse;
 import tools.jackson.core.type.TypeReference;
 import tools.jackson.databind.json.JsonMapper;
 
@@ -21,7 +24,8 @@ import java.util.List;
 /**
  * Domain records built from the recorded fixtures through the real mapper, for golden tests in other features
  * (metrics, scoring). Public test helper: lets those tests use real vendor data while the mapper and DTOs stay
- * package-private. Only tickers with full fundamentals and earnings fixtures ({@code AAPL}, {@code PLUG}) are supported.
+ * package-private. Only tickers with full fundamentals and earnings fixtures ({@code AAPL}, {@code PLUG}) are supported, plus the
+ * {@code SPY} index.
  */
 public final class AlphaVantageFixtures {
 
@@ -51,6 +55,13 @@ public final class AlphaVantageFixtures {
                 read("earnings-" + ticker + ".json", new TypeReference<EarningsResponse>() { }),
                 read("income_statement-" + ticker + ".json", new TypeReference<StatementsResponse<IncomeReport>>() { }),
                 count);
+    }
+
+    /** Index snapshot (100 daily closes + 200-day SMA) through the real mapper; only {@code SPY} is recorded. */
+    public static IndexSnapshot indexSnapshot(String symbol) {
+        return AlphaVantageMapper.toIndexSnapshot(symbol, null,
+                read("time_series_daily-" + symbol + ".json", new TypeReference<TimeSeriesDailyResponse>() { }),
+                read("sma200-" + symbol + ".json", new TypeReference<SmaResponse>() { }));
     }
 
     private static <T> T read(String name, TypeReference<T> type) {
