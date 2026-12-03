@@ -146,16 +146,18 @@ docker compose -f compose.yaml -f compose.mock.yaml up --build
 # or: podman compose -f compose.yaml -f compose.mock.yaml up --build
 
 curl http://localhost:8080/api/v1/companies/AAPL/fundamentals    # also: PLUG
+curl http://localhost:8080/api/v1/market/overview                # SPY only in mock mode
 ```
 
 `compose.mock.yaml` adds the WireMock service and switches the app to the `mock` Spring profile
 (`application-mock.yaml`), which points the provider at WireMock with a dummy key — your real key is never used.
-Demo data: `AAPL`, `PLUG` (fundamentals, earnings) and `SPY` (index); any other ticker behaves like an unknown one.
+Demo data: `AAPL`, `PLUG` (fundamentals, earnings) and `SPY` (index; the mock profile reports only this one); any
+other ticker behaves like an unknown one.
 Recorded data lives in `src/test/resources/fixtures/alphavantage/`, stub mappings in `wiremock/mappings/`.
 
-> With a real key, one fundamentals call costs 7 Alpha Vantage requests and takes ~84 s, because the client spaces
-> requests 12 s apart to respect the free tier's burst limit; the free tier's 25 requests/day cover 3 tickers
-> (caching arrives in Phase 7).
+> With a real key, one fundamentals call costs 7 Alpha Vantage requests and takes ~84 s, and one market overview
+> costs 2 per index (6 for the default three, ~72 s), because the client spaces requests 12 s apart to respect the
+> free tier's burst limit. The free tier's 25 requests/day go fast: caching arrives in Phase 7.
 
 ### Quick test
 
@@ -176,7 +178,8 @@ curl http://localhost:8080/api/v1/analysis/AAPL
 
 Scoring thresholds and rule weights are not secrets and have no env vars; they live under `marketlens.scoring` in
 `src/main/resources/scoring.yaml`, imported by `application.yaml` (fractions as decimals: `0.05` = 5%). Any Spring property can still be overridden from the
-environment, e.g. `MARKETLENS_SCORING_RECOMMENDATION_BUY=70`.
+environment, e.g. `MARKETLENS_SCORING_RECOMMENDATION_BUY=70`. The market overview's indices and trend/volatility
+thresholds live under `marketlens.market-context` in `src/main/resources/market-context.yaml`.
 
 ## API
 
@@ -211,7 +214,7 @@ Example response:
 
 | Method | Path | Purpose |
 |---|---|---|
-| `GET` | `/api/v1/market/overview` | Index snapshot and market context |
+| `GET` | `/api/v1/market/overview` | Index trend and volatility labels, no LLM (see below) |
 | `GET` | `/api/v1/companies/{ticker}/fundamentals` | Computed metrics + rule-based score, no LLM (see below) |
 | `GET` | `/actuator/health` | Health check |
 
@@ -251,6 +254,37 @@ Quarter-over-quarter figures are shown as reported (they include seasonality); g
 
 Errors are RFC 9457 `application/problem+json`: `400` invalid ticker, `404` unknown ticker,
 `503` market data unavailable or rate limited (with `Retry-After` when known).
+
+### `GET /api/v1/market/overview`
+
+Deterministic labels for the broad market. Indices are configurable; on the Alpha Vantage free tier they are ETF
+proxies (`SPY`, `QQQ`, `DIA`), because real index symbols and VIX are premium. Per index:
+
+- **trend**: price vs its 50- and 200-day moving averages. More than 1% above both → `UPTREND`, more than 1% below
+  both → `DOWNTREND`, otherwise `SIDEWAYS`.
+- **volatility**: annualized standard deviation of the last 20 daily returns. Below 15% → `LOW`, 25% and above →
+  `HIGH`, otherwise `MODERATE`.
+
+`overallTrend` is the majority vote, or `SIDEWAYS` when signals are mixed. `overallVolatility` is the median level.
+An index that can't be fetched is listed in `unavailable`, and the overview is built from the rest. Only when none is
+available does the call fail with `503`.
+
+```json
+{
+  "indices": [
+    { "symbol": "SPY", "name": "S&P 500 (SPY)", "asOf": "2026-11-19", "price": 715.87, "changePercent": -0.0196,
+      "fiftyDayAverage": 761.6694, "twoHundredDayAverage": 730.2056,
+      "distanceFromFiftyDay": -0.0601, "distanceFromTwoHundredDay": -0.0196,
+      "volatility": 0.2345, "trend": "DOWNTREND", "volatilityLevel": "MODERATE" }
+  ],
+  "unavailable": [],
+  "overallTrend": "DOWNTREND",
+  "overallVolatility": "MODERATE",
+  "description": "The broad market is in a downtrend (1 of 1 index); volatility is moderate.",
+  "asOf": "2026-11-19",
+  "disclaimer": "For information only. … Not financial advice."
+}
+```
 
 ## Project structure
 
