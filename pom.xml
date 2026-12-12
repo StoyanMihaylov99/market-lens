@@ -91,6 +91,14 @@
 			<version>${resilience4j.version}</version>
 		</dependency>
 
+		<!-- MCP server (Phase 6): exposes the @Tool methods in mcp/ to external MCP clients over Streamable HTTP
+		     on the existing Tomcat (WebMVC transport). Version from the Spring AI BOM. Brings the MCP Java SDK, whose
+		     client McpServerTest uses to connect like an external client. -->
+		<dependency>
+			<groupId>org.springframework.ai</groupId>
+			<artifactId>spring-ai-starter-mcp-server-webmvc</artifactId>
+		</dependency>
+
 		<!-- ===== Test ===== -->
 		<!-- JUnit 5, AssertJ, Mockito, Spring test support -->
 		<dependency>

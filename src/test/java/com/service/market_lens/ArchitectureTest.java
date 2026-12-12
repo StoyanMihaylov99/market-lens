@@ -59,11 +59,21 @@ class ArchitectureTest {
                     ROOT + ".analysis..", ROOT + ".metrics..", ROOT + ".marketdata..", ROOT + ".api..")
             .because("ai must stay movable to its own module");
 
-    /** Vendor LLM types stay in the ai package, like market data vendor types stay in their adapter. */
+    /**
+     * Spring AI types stay in the two integration features: ai (the LLM, like market data vendor types stay in their
+     * adapter) and mcp (the MCP server and its tool annotations).
+     */
     @ArchTest
-    static final ArchRule springAiStaysInAi = noClasses().that().resideOutsideOfPackage(ROOT + ".ai..")
-            .should().dependOnClassesThat().resideInAnyPackage("org.springframework.ai..", "com.anthropic..")
+    static final ArchRule springAiStaysInAiAndMcp = noClasses()
+            .that().resideOutsideOfPackages(ROOT + ".ai..", ROOT + ".mcp..")
+            .should().dependOnClassesThat().resideInAnyPackage(
+                    "org.springframework.ai..", "com.anthropic..", "io.modelcontextprotocol..")
             .because("features call the LLM through ai.StructuredOutputClient only");
+
+    /** The MCP server is an edge like the REST API: nothing depends on it, so it can move to its own module (D6). */
+    @ArchTest
+    static final ArchRule nothingDependsOnMcp = noClasses().that().resideOutsideOfPackage(ROOT + ".mcp..")
+            .should().dependOnClassesThat().resideInAPackage(ROOT + ".mcp..");
 
     /** Nothing depends on the web layer. */
     @ArchTest
