@@ -10,6 +10,8 @@ spring:
       chat: ${LLM_PROVIDER:ollama}           # which LLM: ollama (local, default) or anthropic (Claude); exactly one is active
     anthropic:
       api-key: ${LLM_API_KEY:}               # Anthropic API key; only needed when LLM_PROVIDER=anthropic
+      timeout: 120s                          # per request (SDK default: 10 min); thinking at medium effort fits well within
+      max-retries: 2                         # the SDK retries 408/409/429/5xx/connection errors with backoff
       chat:
         model: ${LLM_MODEL:claude-opus-5-5}
         max-tokens: 16000                    # includes Claude's thinking tokens; the JSON answer itself is small
@@ -17,10 +19,21 @@ spring:
       base-url: ${OLLAMA_BASE_URL:http://localhost:11434}
       chat:
         model: ${LLM_MODEL:llama3.2}
+    retry:                                   # Spring AI's retry for Ollama (default: 10 attempts, minutes of backoff)
+      max-attempts: 3
+      backoff:
+        initial-interval: 1s
+        multiplier: 2
+        max-interval: 5s
+  http:
+    clients:
+      read-timeout: 120s                     # Boot's default RestClient settings: Ollama's per-request timeout
   data:
-    redis:                                   # used once the Redis starter is added (Phase 7)
+    redis:                                   # cache store (marketlens.cache); the app keeps working without it
       host: ${REDIS_HOST:localhost}
       port: ${REDIS_PORT:6379}
+      connect-timeout: 2s                    # fail fast when Redis is down: the request then runs uncached
+      timeout: 2s                            # per command
 
 server:
   port: ${SERVER_PORT:8080}
@@ -29,12 +42,15 @@ management:
   endpoints:
     web:
       exposure:
-        include: health,info
+        include: health,info,metrics,circuitbreakers,retries,ratelimiters   # metrics: resilience4j.*, cache.*, http.*
   endpoint:
     health:
       show-details: never                    # don't leak internals publicly; the local profile shows them
       probes:
         enabled: true                        # /actuator/health/liveness and /readiness for containers
+  health:
+    circuitbreakers:
+      enabled: true                          # circuit breaker states in /actuator/health (details: local profile)
   info:
     env:
       enabled: true                          # publish the info.* properties below on /actuator/info
@@ -58,5 +74,49 @@ marketlens:
     max-attempts: 3                          # invalid output is retried with the problems as feedback
     anthropic-effort: medium                 # Claude: effort replaces temperature (current models reject temperature)
     ollama-temperature: 0.1                  # local models: low temperature for stable, factual output
-  cache:
-    analysis-ttl: ${CACHE_TTL_MINUTES:60}m   # Duration: "60m" = 60 minutes
+  cache:                                    # bound to CacheProperties (cache); Redis, see spring.data.redis
+    ttl:                                     # per cache; every cache needs one, unknown names fail startup
+      fundamentals: 24h                      # statements change quarterly; the quote inside is end-of-day on the free tier
+      earnings: 24h
+      indices: 15m                           # one entry per index symbol (SPY, QQQ, DIA)
+      analysis: ${CACHE_TTL_MINUTES:60}m     # the full analysis incl. the LLM narrative; only complete ones are cached
+
+# Resilience4j (Phase 7). What counts as a failure is set in code (only 5xx, timeouts and connection failures for the
+# market-data provider); the numbers are here. Health: /actuator/health; metrics: /actuator/metrics/resilience4j.*
+resilience4j:
+  retry:
+    instances:
+      alphavantage:
+        max-attempts: 3                      # 1 call + 2 retries; each attempt also waits for its throttle slot
+        wait-duration: 2s
+        enable-exponential-backoff: true
+        exponential-backoff-multiplier: 2    # 2s, 4s
+  circuitbreaker:
+    instances:
+      alphavantage:
+        sliding-window-type: COUNT_BASED
+        sliding-window-size: 10
+        minimum-number-of-calls: 5           # e.g. one request whose 3 attempts failed, plus 2 more failures
+        failure-rate-threshold: 50
+        wait-duration-in-open-state: 60s     # then one trial call (half-open) decides
+        permitted-number-of-calls-in-half-open-state: 1
+        slow-call-duration-threshold: 40s    # above the 30s read timeout: only failures open the circuit
+        register-health-indicator: true
+        allow-health-indicator-to-fail: false   # an open circuit degrades the app, it doesn't make it DOWN
+      llm:
+        sliding-window-type: COUNT_BASED
+        sliding-window-size: 5
+        minimum-number-of-calls: 3
+        failure-rate-threshold: 60
+        wait-duration-in-open-state: 60s
+        permitted-number-of-calls-in-half-open-state: 1
+        slow-call-duration-threshold: 150s   # above the 120s LLM request timeout
+        register-health-indicator: true
+        allow-health-indicator-to-fail: false
+  ratelimiter:
+    instances:
+      analysis-refresh:                      # GET /analysis/{ticker}?refresh=true: each refresh is an LLM call
+        limit-for-period: 10
+        limit-refresh-period: 1h
+        timeout-duration: 0s                 # reject at once (429), don't make the client wait
+        register-health-indicator: false     # running out of refreshes is not an app health problem

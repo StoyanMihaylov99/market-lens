@@ -1,5 +1,7 @@
 package com.service.market_lens.ai;
 
+import io.github.resilience4j.circuitbreaker.CircuitBreaker;
+import io.github.resilience4j.circuitbreaker.CircuitBreakerConfig;
 import jakarta.validation.Validation;
 import jakarta.validation.Validator;
 import jakarta.validation.constraints.NotBlank;
@@ -85,9 +87,18 @@ class ChatClientStructuredOutputTest {
 
     private final ScriptedModel model = new ScriptedModel();
 
+    /** Opens after 2 calls if both failed; stays open for the whole test. */
+    private final CircuitBreaker circuitBreaker = CircuitBreaker.of("llm-test", CircuitBreakerConfig.custom()
+            .slidingWindowSize(2)
+            .minimumNumberOfCalls(2)
+            .failureRateThreshold(100)
+            .waitDurationInOpenState(java.time.Duration.ofHours(1))
+            .build());
+
     private StructuredOutputClient client(int maxAttempts) {
         StructuredOutputChatOptions defaults = OllamaChatOptions.builder().model("test-model").build();
-        return new ChatClientStructuredOutput(ChatClient.builder(model).build(), defaults, VALIDATOR, maxAttempts);
+        return new ChatClientStructuredOutput(ChatClient.builder(model).build(), defaults, VALIDATOR, maxAttempts,
+                circuitBreaker);
     }
 
     @Test
@@ -178,5 +189,34 @@ class ChatClientStructuredOutputTest {
     @Test
     void maxAttemptsMustBePositive() {
         assertThatThrownBy(() -> client(0)).isInstanceOf(IllegalArgumentException.class);
+    }
+
+    @Test
+    void repeatedProviderFailuresOpenTheCircuitAndLaterCallsFailWithoutCallingTheModel() {
+        model.fail(new IllegalStateException("down")).fail(new IllegalStateException("down"));
+        var client = client(3);
+        for (int i = 0; i < 2; i++) {
+            assertThatThrownBy(() -> client.generate("system", "user", Answer.class, NO_RULES))
+                    .isInstanceOf(LlmException.class);
+        }
+        assertThat(circuitBreaker.getState()).isEqualTo(CircuitBreaker.State.OPEN);
+
+        assertThatThrownBy(() -> client.generate("system", "user", Answer.class, NO_RULES))
+                .isInstanceOf(LlmException.class)
+                .hasMessageContaining("circuit breaker open");
+        assertThat(model.prompts).as("the open circuit kept the third request away from the model").hasSize(2);
+    }
+
+    @Test
+    void invalidOutputDoesNotCountAgainstTheCircuit() {
+        model.reply("not json").reply("not json").reply("not json").reply("not json");
+        var client = client(2);
+        for (int i = 0; i < 2; i++) {
+            assertThatThrownBy(() -> client.generate("system", "user", Answer.class, NO_RULES))
+                    .isInstanceOf(LlmException.class)
+                    .hasMessageContaining("No valid");
+        }
+        assertThat(circuitBreaker.getState()).isEqualTo(CircuitBreaker.State.CLOSED);
+        assertThat(circuitBreaker.getMetrics().getNumberOfFailedCalls()).isZero();
     }
 }

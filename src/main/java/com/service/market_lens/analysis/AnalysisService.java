@@ -2,10 +2,14 @@ package com.service.market_lens.analysis;
 
 import com.service.market_lens.ai.StructuredOutputClient;
 import com.service.market_lens.metrics.MarketContext;
+import io.github.resilience4j.ratelimiter.RateLimiter;
+import io.github.resilience4j.ratelimiter.RateLimiterRegistry;
 import org.jspecify.annotations.Nullable;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.beans.factory.annotation.Value;
+import org.springframework.cache.annotation.CachePut;
+import org.springframework.cache.annotation.Cacheable;
 import org.springframework.core.io.Resource;
 import org.springframework.stereotype.Service;
 
@@ -30,10 +34,19 @@ import java.util.concurrent.Future;
  *       optional: if it fails, the analysis continues and the narrative says the market data is missing.</li>
  *   <li>The narrative must pass Bean Validation, {@link RecommendationGuard} and {@link NumberGuard}; invalid output
  *       is retried with feedback by the {@link StructuredOutputClient}.</li>
+ *   <li>Results are cached per ticker (cache {@value #CACHE}, TTL {@code marketlens.cache.ttl.analysis}), but only
+ *       {@linkplain Analysis#complete() complete} ones: an analysis made during an outage is not served for an hour.
+ *       The provider data underneath has its own, longer-lived caches, so a cache miss here usually costs only the LLM
+ *       call.</li>
  * </ul>
  */
 @Service
 public class AnalysisService {
+
+    /** Cache name; key = the ticker. */
+    static final String CACHE = "analysis";
+    /** Resilience4j rate limiter for {@link #refresh}. */
+    static final String REFRESH_LIMITER = "analysis-refresh";
 
     private static final Logger log = LoggerFactory.getLogger(AnalysisService.class);
 
@@ -42,23 +55,47 @@ public class AnalysisService {
     private final StructuredOutputClient llm;
     private final String systemPrompt;
     private final Clock clock;
+    private final RateLimiter refreshLimiter;
 
     AnalysisService(FundamentalsService fundamentalsService, MarketContextService marketContextService,
                     StructuredOutputClient llm, @Value("classpath:prompts/analysis-system.st") Resource systemPrompt,
-                    Clock clock) {
+                    Clock clock, RateLimiterRegistry rateLimiters) {
         this.fundamentalsService = fundamentalsService;
         this.marketContextService = marketContextService;
         this.llm = llm;
         this.systemPrompt = read(systemPrompt);
         this.clock = clock;
+        this.refreshLimiter = rateLimiters.rateLimiter(REFRESH_LIMITER);
     }
 
     /**
+     * The cached analysis, or a new one on a miss.
+     *
      * @param ticker already validated and upper-cased by the caller
      * @throws com.service.market_lens.marketdata.MarketDataException if fundamentals cannot be fetched
      * @throws com.service.market_lens.ai.LlmException                if the LLM fails or keeps returning invalid output
      */
+    @Cacheable(cacheNames = CACHE, key = "#ticker", unless = "!#result.complete()")
     public Analysis analyze(String ticker) {
+        return generate(ticker);
+    }
+
+    /**
+     * A new analysis even when one is cached; it replaces the cached one (if complete). The narrative is written
+     * again; the provider data still comes from its own caches, so it is at most their TTL old.
+     *
+     * @throws RefreshRateLimitedException when refreshes come too often (each one is an LLM call)
+     * @see #analyze(String)
+     */
+    @CachePut(cacheNames = CACHE, key = "#ticker", unless = "!#result.complete()")
+    public Analysis refresh(String ticker) {
+        if (!refreshLimiter.acquirePermission()) {
+            throw new RefreshRateLimitedException(refreshLimiter.getRateLimiterConfig().getLimitRefreshPeriod());
+        }
+        return generate(ticker);
+    }
+
+    private Analysis generate(String ticker) {
         FundamentalsAnalysis fundamentals;
         MarketContext market;
         try (ExecutorService executor = Executors.newVirtualThreadPerTaskExecutor()) {

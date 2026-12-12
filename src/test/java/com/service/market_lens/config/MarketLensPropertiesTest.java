@@ -5,8 +5,6 @@ import org.springframework.boot.context.properties.EnableConfigurationProperties
 import org.springframework.boot.test.context.runner.ApplicationContextRunner;
 import org.springframework.context.annotation.Configuration;
 
-import java.time.Duration;
-
 import static org.assertj.core.api.Assertions.assertThat;
 
 class MarketLensPropertiesTest {
@@ -19,16 +17,13 @@ class MarketLensPropertiesTest {
     // A tiny Spring context with only our properties: fast, no web server.
     private final ApplicationContextRunner runner = new ApplicationContextRunner()
             .withUserConfiguration(Config.class)
-            .withPropertyValues(
-                    "marketlens.market-data.provider=alphavantage",
-                    "marketlens.cache.analysis-ttl=60m");
+            .withPropertyValues("marketlens.market-data.provider=alphavantage");
 
     @Test
     void bindsValidConfiguration() {
         runner.run(context -> {
             var props = context.getBean(MarketLensProperties.class);
             assertThat(props.marketData().provider()).isEqualTo("alphavantage");
-            assertThat(props.cache().analysisTtl()).isEqualTo(Duration.ofMinutes(60));
         });
     }
 
@@ -40,12 +35,6 @@ class MarketLensPropertiesTest {
     @Test
     void blankProviderFailsStartup() {
         runner.withPropertyValues("marketlens.market-data.provider=")
-                .run(context -> assertThat(context).hasFailed());
-    }
-
-    @Test
-    void nonPositiveTtlFailsStartup() {
-        runner.withPropertyValues("marketlens.cache.analysis-ttl=0m")
                 .run(context -> assertThat(context).hasFailed());
     }
 

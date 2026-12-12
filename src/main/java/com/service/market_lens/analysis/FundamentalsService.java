@@ -53,20 +53,23 @@ public class FundamentalsService {
      */
     public FundamentalsAnalysis analyze(String ticker) {
         CompanyFundamentals fundamentals = provider.getFundamentals(ticker);   // unknown ticker fails here, cheaply
-        List<EarningsReport> earnings = EarningsComparator.alignTo(recentEarnings(ticker), latestStatementEnd(fundamentals));
+        List<EarningsReport> fetched = recentEarnings(ticker);
+        List<EarningsReport> earnings = EarningsComparator.alignTo(fetched == null ? List.of() : fetched,
+                latestStatementEnd(fundamentals));
         ComputedMetrics metrics = MetricsEngine.compute(fundamentals, earnings);
         return new FundamentalsAnalysis(ticker, metrics, EarningsComparator.compare(earnings, earningsThresholds),
-                scoringEngine.score(metrics), fundamentals.fetchedAt());
+                scoringEngine.score(metrics), fundamentals.fetchedAt(), fetched == null);
     }
 
-    private List<EarningsReport> recentEarnings(String ticker) {
+    /** @return the reports, or {@code null} when they could not be fetched (not the same as "none reported yet") */
+    private @Nullable List<EarningsReport> recentEarnings(String ticker) {
         try {
             return provider.getRecentEarnings(ticker, EARNINGS_HISTORY);
         } catch (TickerNotFoundException e) {
             throw e; // contradicts the fundamentals that were just found: not a transient gap, so don't hide it
         } catch (MarketDataException e) {
             log.warn("Earnings for {} unavailable, continuing without them: {}", ticker, e.getMessage());
-            return List.of();
+            return null;
         }
     }
 

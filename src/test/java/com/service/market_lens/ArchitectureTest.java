@@ -70,11 +70,20 @@ class ArchitectureTest {
     static final ArchRule nothingDependsOnApi = noClasses().that().resideOutsideOfPackage(ROOT + ".api..")
             .should().dependOnClassesThat().resideInAPackage(ROOT + ".api..");
 
-    /** Cross-cutting config is used by features, never the reverse. */
+    /** Cross-cutting config and cache are used by features, never the reverse. */
     @ArchTest
-    static final ArchRule configDependsOnNoFeature = noClasses().that().resideInAPackage(ROOT + ".config..")
+    static final ArchRule crossCuttingDependsOnNoFeature = noClasses()
+            .that().resideInAnyPackage(ROOT + ".config..", ROOT + ".cache..")
             .should().dependOnClassesThat().resideInAnyPackage(
-                    ROOT + ".api..", ROOT + ".analysis..", ROOT + ".metrics..", ROOT + ".marketdata..");
+                    ROOT + ".api..", ROOT + ".analysis..", ROOT + ".metrics..", ROOT + ".marketdata..", ROOT + ".ai..")
+            .because("features declare their caches (CacheSpec beans); the cache package knows none of them");
+
+    /** Features get the cached provider; only the market-data package itself touches the raw vendor adapter. */
+    @ArchTest
+    static final ArchRule onlyMarketDataUsesTheVendorAdapterDirectly = noClasses()
+            .that().resideOutsideOfPackage(ROOT + ".marketdata..")
+            .should().dependOnClassesThat().haveFullyQualifiedName(ROOT + ".marketdata.VendorAdapter")
+            .because("injecting the vendor adapter would bypass the cache");
 
     @ArchTest
     static final ArchRule noCyclesBetweenFeatures = slices().matching(ROOT + ".(*)..").should().beFreeOfCycles();

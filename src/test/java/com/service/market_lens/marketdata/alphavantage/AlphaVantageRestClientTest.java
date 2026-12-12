@@ -27,8 +27,7 @@ class AlphaVantageRestClientTest {
         var props = new AlphaVantageProperties(URI.create(wm.getHttpBaseUrl()), Duration.ofSeconds(1), readTimeout,
                 Duration.ZERO);
         var app = new MarketLensProperties(
-                new MarketLensProperties.MarketData(AlphaVantageConfiguration.PROVIDER, apiKey),
-                new MarketLensProperties.Cache(Duration.ofMinutes(60)));
+                new MarketLensProperties.MarketData(AlphaVantageConfiguration.PROVIDER, apiKey));
         return new AlphaVantageConfiguration().alphaVantageRestClient(RestClient.builder(), props, app);
     }
 

@@ -17,7 +17,8 @@ class MarketController {
     }
 
     /**
-     * Trend and volatility of the configured indices. Costs 2 provider calls per index (uncached until Phase 7).
+     * Trend and volatility of the configured indices. Costs 2 provider calls per index not in the cache (each index is
+     * cached on its own, TTL {@code marketlens.cache.ttl.indices}).
      * Partial when some index is unavailable; errors are mapped by {@link ApiExceptionHandler}.
      */
     @GetMapping("/overview")

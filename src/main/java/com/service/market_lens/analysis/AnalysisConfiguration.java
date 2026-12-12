@@ -1,5 +1,6 @@
 package com.service.market_lens.analysis;
 
+import com.service.market_lens.cache.CacheSpec;
 import com.service.market_lens.metrics.EarningsThresholds;
 import com.service.market_lens.metrics.MarketThresholds;
 import org.springframework.context.annotation.Bean;
@@ -21,6 +22,12 @@ class AnalysisConfiguration {
     @Bean
     MarketThresholds marketThresholds(MarketContextProperties properties) {
         return properties.toThresholds();
+    }
+
+    /** Cache for {@link AnalysisService}; TTL {@code marketlens.cache.ttl.analysis} ({@code CACHE_TTL_MINUTES}). */
+    @Bean
+    CacheSpec analysisCache() {
+        return new CacheSpec(AnalysisService.CACHE, Analysis.class);
     }
 
     /** Time source for {@code generatedAt}; a bean so tests can fix it. */

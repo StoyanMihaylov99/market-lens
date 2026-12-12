@@ -44,7 +44,7 @@ class CompanyControllerTest {
         ComputedMetrics metrics = ComputedMetricsBuilder.complete().build();
         EarningsComparison earnings = EarningsComparator.compare(AlphaVantageFixtures.earnings("PLUG", 8),
                 ScoringTestData.EARNINGS);
-        return new FundamentalsAnalysis("AAPL", metrics, earnings, ScoringTestData.engine().score(metrics), AS_OF);
+        return new FundamentalsAnalysis("AAPL", metrics, earnings, ScoringTestData.engine().score(metrics), AS_OF, false);
     }
 
     @Test

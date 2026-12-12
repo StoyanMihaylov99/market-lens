@@ -27,7 +27,7 @@ public final class AnalysisTestData {
         var earnings = AlphaVantageFixtures.earnings("AAPL", FundamentalsService.EARNINGS_HISTORY);
         var metrics = MetricsEngine.compute(fundamentals, earnings);
         return new FundamentalsAnalysis("AAPL", metrics, EarningsComparator.compare(earnings, ScoringTestData.EARNINGS),
-                ScoringTestData.engine().score(metrics), fundamentals.fetchedAt());
+                ScoringTestData.engine().score(metrics), fundamentals.fetchedAt(), false);
     }
 
     /** SPY only: DOWNTREND, MODERATE; QQQ listed as unavailable. */
@@ -35,6 +35,13 @@ public final class AnalysisTestData {
         return MarketContextEngine.summarize(
                 List.of(MarketContextEngine.analyze(AlphaVantageFixtures.indexSnapshot("SPY"), "S&P 500 (SPY)", MARKET)),
                 List.of("QQQ"));
+    }
+
+    /** SPY only, nothing unavailable: what a complete (cacheable) analysis has. */
+    public static MarketContext completeMarket() {
+        return MarketContextEngine.summarize(
+                List.of(MarketContextEngine.analyze(AlphaVantageFixtures.indexSnapshot("SPY"), "S&P 500 (SPY)", MARKET)),
+                List.of());
     }
 
     public static AnalysisNarrative narrative(Recommendation recommendation, String deviationReason) {
