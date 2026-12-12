@@ -48,11 +48,11 @@ class MockModeMappingsTest {
         var props = new AlphaVantageProperties(URI.create(server.baseUrl()), Duration.ofSeconds(1),
                 Duration.ofSeconds(5), Duration.ZERO);
         var app = new MarketLensProperties(
-                new MarketLensProperties.MarketData(AlphaVantageConfiguration.PROVIDER, "mock-key"),
-                new MarketLensProperties.Cache(Duration.ofMinutes(60)));
+                new MarketLensProperties.MarketData(AlphaVantageConfiguration.PROVIDER, "mock-key"));
         RestClient client = new AlphaVantageConfiguration().alphaVantageRestClient(RestClient.builder(), props, app);
         provider = new AlphaVantageMarketDataProvider(client, JsonMapper.builder().build(),
-                new RequestThrottle(Duration.ZERO), Clock.systemUTC());
+                new RequestThrottle(Duration.ZERO), TestResilience.retry(1), TestResilience.closedCircuit(),
+                Clock.systemUTC());
     }
 
     @AfterAll

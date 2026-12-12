@@ -25,7 +25,7 @@ import java.util.List;
  * @param recommendation     final recommendation: the rule-based one, or one step away from it with a reason
  * @param baseRecommendation the rule-based recommendation
  * @param deviationReason    why the two differ; {@code null} when they don't
- * @param confidence         from scoring coverage (code), not from the LLM
+ * @param confidence         from scoring coverage (code), not from the LLM; capped at MEDIUM without market data
  * @param score              0–100, {@code null} when no rule could run
  * @param market             computed market labels; {@code null} when no index data was available
  * @param marketContext      the LLM's sentence about the market
@@ -69,7 +69,7 @@ public record AnalysisResponse(
                 narrative.recommendation(),
                 score.recommendation(),
                 reason,
-                score.confidence(),
+                analysis.confidence(),
                 score.value(),
                 score.coverage(),
                 analysis.fundamentals().metrics(),

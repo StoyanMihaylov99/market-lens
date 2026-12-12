@@ -2,6 +2,8 @@ package com.service.market_lens.ai;
 
 import jakarta.validation.ConstraintViolation;
 import jakarta.validation.Validator;
+import io.github.resilience4j.circuitbreaker.CallNotPermittedException;
+import io.github.resilience4j.circuitbreaker.CircuitBreaker;
 import org.jspecify.annotations.Nullable;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
@@ -24,8 +26,14 @@ import java.util.function.Function;
  * Ollama: {@code format}), so the reply is JSON of the right shape. Bean Validation and the caller's rules then
  * check the content; a failed check is sent back as feedback on the next attempt.
  * <p>
- * Provider failures (unreachable, bad key, rate limit after the SDK's own retries) are not retried here: another
- * attempt would fail the same way, slower. They become an {@link LlmException} at once.
+ * Provider failures (unreachable, bad key, rate limit after the client's own retries) are not retried here: another
+ * attempt would fail the same way, slower. They become an {@link LlmException} at once. Transient errors are retried
+ * by the provider client itself ({@code spring.ai.anthropic.max-retries}, {@code spring.ai.retry.*} for Ollama) and
+ * each request is bounded by its timeout ({@code spring.ai.anthropic.timeout}, {@code spring.http.clients.read-timeout}).
+ * <p>
+ * Every model call goes through a Resilience4j circuit breaker ({@code resilience4j.circuitbreaker.instances.llm}):
+ * after repeated provider failures it opens, and requests fail at once with {@link LlmException} instead of waiting
+ * for timeouts. Invalid output does not count: the provider answered, the answer was just wrong.
  */
 final class ChatClientStructuredOutput implements StructuredOutputClient {
 
@@ -35,9 +43,10 @@ final class ChatClientStructuredOutput implements StructuredOutputClient {
     private final StructuredOutputChatOptions defaults;
     private final Validator validator;
     private final int maxAttempts;
+    private final CircuitBreaker circuitBreaker;
 
     ChatClientStructuredOutput(ChatClient chatClient, StructuredOutputChatOptions defaults, Validator validator,
-                               int maxAttempts) {
+                               int maxAttempts, CircuitBreaker circuitBreaker) {
         if (maxAttempts < 1) {
             throw new IllegalArgumentException("maxAttempts must be at least 1: " + maxAttempts);
         }
@@ -45,6 +54,7 @@ final class ChatClientStructuredOutput implements StructuredOutputClient {
         this.defaults = defaults;
         this.validator = validator;
         this.maxAttempts = maxAttempts;
+        this.circuitBreaker = circuitBreaker;
     }
 
     @Override
@@ -76,12 +86,14 @@ final class ChatClientStructuredOutput implements StructuredOutputClient {
     private @Nullable String call(String systemPrompt, String userPrompt, String schema) {
         ChatResponse response;
         try {
-            response = chatClient.prompt()
+            response = circuitBreaker.executeSupplier(() -> chatClient.prompt()
                     .system(systemPrompt)
                     .user(userPrompt)
                     .options(defaults.mutate().outputSchema(schema)) // a fresh builder per call: builders are mutable
                     .call()
-                    .chatResponse();
+                    .chatResponse());
+        } catch (CallNotPermittedException e) {
+            throw new LlmException("LLM circuit breaker open: not calling the model after repeated failures", null);
         } catch (RuntimeException e) {
             throw new LlmException("LLM call failed: " + e.getClass().getSimpleName(), e);
         }

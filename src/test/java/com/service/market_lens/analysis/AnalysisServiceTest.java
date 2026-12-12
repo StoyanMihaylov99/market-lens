@@ -2,14 +2,18 @@ package com.service.market_lens.analysis;
 
 import com.service.market_lens.ai.LlmException;
 import com.service.market_lens.ai.StructuredOutputClient;
+import com.service.market_lens.analysis.scoring.Confidence;
 import com.service.market_lens.analysis.scoring.Recommendation;
 import com.service.market_lens.marketdata.ProviderRateLimitedException;
 import com.service.market_lens.marketdata.TickerNotFoundException;
+import io.github.resilience4j.ratelimiter.RateLimiterConfig;
+import io.github.resilience4j.ratelimiter.RateLimiterRegistry;
 import org.junit.jupiter.api.Test;
 import org.springframework.core.io.ByteArrayResource;
 
 import java.nio.charset.StandardCharsets;
 import java.time.Clock;
+import java.time.Duration;
 import java.time.Instant;
 import java.time.ZoneOffset;
 import java.util.ArrayList;
@@ -30,7 +34,9 @@ class AnalysisServiceTest {
     private final MarketContextService market = mock(MarketContextService.class);
     private final FakeLlm llm = new FakeLlm();
     private final AnalysisService service = new AnalysisService(fundamentals, market, llm,
-            new ByteArrayResource("system prompt".getBytes(StandardCharsets.UTF_8)), Clock.fixed(NOW, ZoneOffset.UTC));
+            new ByteArrayResource("system prompt".getBytes(StandardCharsets.UTF_8)), Clock.fixed(NOW, ZoneOffset.UTC),
+            RateLimiterRegistry.of(RateLimiterConfig.custom()
+                    .limitForPeriod(1).limitRefreshPeriod(Duration.ofHours(1)).timeoutDuration(Duration.ZERO).build()));
 
     /** Returns the scripted narratives in order, applying the caller's rules like the real client does. */
     static final class FakeLlm implements StructuredOutputClient {
@@ -93,6 +99,46 @@ class AnalysisServiceTest {
 
         assertThat(analysis.market()).isNull();
         assertThat(llm.userPrompt).contains("Market data unavailable.");
+        assertThat(analysis.fundamentals().score().confidence()).isEqualTo(Confidence.HIGH);
+        assertThat(analysis.confidence()).as("lowered without the market backdrop").isEqualTo(Confidence.MEDIUM);
+        assertThat(analysis.complete()).as("degraded, so not cached").isFalse();
+    }
+
+    @Test
+    void refreshGeneratesANewAnalysis() {
+        when(fundamentals.analyze("AAPL")).thenReturn(AnalysisTestData.apple());
+        when(market.overview()).thenReturn(AnalysisTestData.completeMarket());
+        llm.answers.add(AnalysisTestData.narrative(Recommendation.HOLD, ""));
+
+        Analysis analysis = service.refresh("AAPL");
+
+        assertThat(analysis.narrative().recommendation()).isEqualTo(Recommendation.HOLD);
+        assertThat(analysis.complete()).isTrue();
+    }
+
+    @Test
+    void refreshIsRateLimitedBeforeAnyWorkIsDone() {
+        when(fundamentals.analyze("AAPL")).thenReturn(AnalysisTestData.apple());
+        when(market.overview()).thenReturn(AnalysisTestData.completeMarket());
+        llm.answers.add(AnalysisTestData.narrative(Recommendation.HOLD, ""));
+        service.refresh("AAPL"); // the one permit of this test's limiter
+        llm.userPrompt = null;
+
+        assertThatThrownBy(() -> service.refresh("AAPL"))
+                .isInstanceOfSatisfying(RefreshRateLimitedException.class,
+                        e -> assertThat(e.retryAfter()).isEqualTo(Duration.ofHours(1)));
+        assertThat(llm.userPrompt).as("no LLM call for a rejected refresh").isNull();
+    }
+
+    @Test
+    void plainAnalyzeIsNotRateLimited() {
+        when(fundamentals.analyze("AAPL")).thenReturn(AnalysisTestData.apple());
+        when(market.overview()).thenReturn(AnalysisTestData.completeMarket());
+        llm.answers.add(AnalysisTestData.narrative(Recommendation.HOLD, ""));
+
+        service.analyze("AAPL");
+        service.analyze("AAPL");
+        assertThat(service.refresh("AAPL")).isNotNull();
     }
 
     @Test

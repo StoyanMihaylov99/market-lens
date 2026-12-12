@@ -4,6 +4,7 @@ import com.service.market_lens.ai.LlmException;
 import com.service.market_lens.analysis.Analysis;
 import com.service.market_lens.analysis.AnalysisService;
 import com.service.market_lens.analysis.AnalysisTestData;
+import com.service.market_lens.analysis.RefreshRateLimitedException;
 import com.service.market_lens.analysis.scoring.Recommendation;
 import com.service.market_lens.marketdata.TickerNotFoundException;
 import org.junit.jupiter.api.Test;
@@ -13,6 +14,7 @@ import org.springframework.http.MediaType;
 import org.springframework.test.context.bean.override.mockito.MockitoBean;
 import org.springframework.test.web.servlet.assertj.MockMvcTester;
 
+import java.time.Duration;
 import java.time.Instant;
 
 import static org.assertj.core.api.Assertions.assertThat;
@@ -103,5 +105,45 @@ class AnalysisControllerTest {
     void invalidTickerIs400WithoutCallingTheService() {
         assertThat(mvc.get().uri(URL, "<script>")).hasStatus(400);
         verify(service, never()).analyze(anyString());
+    }
+
+    @Test
+    void confidenceIsTheAnalysisOneNotTheScoreOne() {
+        // no market context: the score's HIGH becomes MEDIUM in the response (D8)
+        when(service.analyze("AAPL")).thenReturn(new Analysis(AnalysisTestData.apple(), null,
+                AnalysisTestData.narrative(Recommendation.HOLD, ""), GENERATED));
+
+        assertThat(mvc.get().uri(URL, "AAPL"))
+                .hasStatusOk()
+                .bodyJson()
+                .hasPathSatisfying("$.confidence", v -> v.assertThat().isEqualTo("MEDIUM"))
+                .hasPathSatisfying("$.market", v -> v.assertThat().isNull());
+    }
+
+    @Test
+    void refreshTrueBypassesTheCachedAnalysis() {
+        when(service.refresh("AAPL")).thenReturn(analysis(Recommendation.HOLD, ""));
+
+        assertThat(mvc.get().uri(URL + "?refresh=true", "aapl")).hasStatusOk();
+        verify(service).refresh("AAPL");
+        verify(service, never()).analyze(anyString());
+    }
+
+    @Test
+    void tooManyRefreshesIs429WithRetryAfter() {
+        when(service.refresh("AAPL")).thenThrow(new RefreshRateLimitedException(Duration.ofMinutes(10)));
+
+        assertThat(mvc.get().uri(URL + "?refresh=true", "AAPL"))
+                .hasStatus(429)
+                .hasContentType(MediaType.APPLICATION_PROBLEM_JSON)
+                .hasHeader("Retry-After", "600")
+                .bodyJson()
+                .hasPathSatisfying("$.title", v -> v.assertThat().isEqualTo("Refresh limit reached"));
+    }
+
+    @Test
+    void invalidRefreshValueIs400() {
+        assertThat(mvc.get().uri(URL + "?refresh=maybe", "AAPL")).hasStatus(400);
+        verify(service, never()).refresh(anyString());
     }
 }

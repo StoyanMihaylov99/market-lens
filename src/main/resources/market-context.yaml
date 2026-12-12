@@ -3,7 +3,7 @@
 
 marketlens:
   market-context:                            # bound to MarketContextProperties (analysis)
-    indices:                                 # display order; each costs 2 provider calls (uncached until Phase 7)
+    indices:                                 # display order; each costs 2 provider calls per cache miss (TTL 15 min)
       # Real index symbols (SPX, COMP, DJI, VIX) are premium on Alpha Vantage; the free tier uses ETF proxies.
       - symbol: SPY
         name: S&P 500 (SPY)

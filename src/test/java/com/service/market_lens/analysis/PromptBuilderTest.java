@@ -47,7 +47,7 @@ class PromptBuilderTest {
                 EarningsComparator.compare(List.of(), ScoringTestData.EARNINGS),
                 ScoringTestData.engine()
                         .score(ComputedMetricsBuilder.complete().build()),
-                Instant.parse("2026-12-01T00:00:00Z"));
+                Instant.parse("2026-12-01T00:00:00Z"), false);
 
         String prompt = PromptBuilder.userPrompt(thin, null);
 
@@ -61,7 +61,7 @@ class PromptBuilderTest {
         assertThat(score.recommendation()).isEqualTo(Recommendation.INSUFFICIENT_DATA);
         var analysis = new FundamentalsAnalysis("XYZ", empty,
                 EarningsComparator.compare(List.of(), ScoringTestData.EARNINGS), score,
-                Instant.parse("2026-12-01T00:00:00Z"));
+                Instant.parse("2026-12-01T00:00:00Z"), false);
 
         String prompt = PromptBuilder.userPrompt(analysis, AnalysisTestData.market());
 
@@ -76,7 +76,7 @@ class PromptBuilderTest {
         var earnings = AlphaVantageFixtures.earnings("PLUG", FundamentalsService.EARNINGS_HISTORY);
         var metrics = MetricsEngine.compute(plug, earnings);
         var analysis = new FundamentalsAnalysis("PLUG", metrics, EarningsComparator.compare(earnings,
-                ScoringTestData.EARNINGS), ScoringTestData.engine().score(metrics), plug.fetchedAt());
+                ScoringTestData.EARNINGS), ScoringTestData.engine().score(metrics), plug.fetchedAt(), false);
 
         String prompt = PromptBuilder.userPrompt(analysis, null);
 

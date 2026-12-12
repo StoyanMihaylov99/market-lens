@@ -164,9 +164,11 @@ Demo data: `AAPL`, `PLUG` (fundamentals, earnings) and `SPY` (index; the mock pr
 other ticker behaves like an unknown one.
 Recorded data lives in `src/test/resources/fixtures/alphavantage/`, stub mappings in `wiremock/mappings/`.
 
-> With a real key, one fundamentals call costs 7 Alpha Vantage requests and takes ~84 s, and one market overview
-> costs 2 per index (6 for the default three, ~72 s), because the client spaces requests 12 s apart to respect the
-> free tier's burst limit. The free tier's 25 requests/day go fast: caching arrives in Phase 7.
+> With a real key, an uncached fundamentals call costs 7 Alpha Vantage requests and takes ~84 s, and an uncached
+> market overview costs 2 per index (6 for the default three, ~72 s), because the client spaces requests 12 s apart to
+> respect the free tier's burst limit. Results are cached in Redis (see [Caching](#caching-and-resilience)), so
+> repeating a request within the TTL costs no requests at all; still, the free tier's 25 requests/day cover only about
+> two new tickers a day.
 
 ### Quick test
 
@@ -185,12 +187,35 @@ curl http://localhost:8080/api/v1/analysis/AAPL
 | `LLM_API_KEY` | Anthropic API key (only for `anthropic`) | `sk-ant-...` |
 | `OLLAMA_BASE_URL` | Ollama address when the app runs on the host (compose sets the container value) | `http://localhost:11434` |
 | `REDIS_HOST` / `REDIS_PORT` | Redis connection | `redis` / `6379` |
-| `CACHE_TTL_MINUTES` | Cache lifetime for analysis results | `60` |
+| `CACHE_TTL_MINUTES` | Cache lifetime for analysis results (provider data has its own TTLs, see below) | `60` |
 
 Scoring thresholds and rule weights are not secrets and have no env vars; they live under `marketlens.scoring` in
 `src/main/resources/scoring.yaml`, imported by `application.yaml` (fractions as decimals: `0.05` = 5%). Any Spring property can still be overridden from the
 environment, e.g. `MARKETLENS_SCORING_RECOMMENDATION_BUY=70`. The market overview's indices and trend/volatility
 thresholds live under `marketlens.market-context` in `src/main/resources/market-context.yaml`.
+
+### Caching and resilience
+
+Redis caches the provider data and the finished analysis, per ticker (`marketlens.cache.ttl` in `application.yaml`):
+
+| Cache | Key | TTL | Shared by |
+|---|---|---|---|
+| `fundamentals` | `fundamentals::AAPL` | 24 h | `/analysis`, `/fundamentals` |
+| `earnings` | `earnings::AAPL:8` | 24 h | `/analysis`, `/fundamentals` |
+| `indices` | `indices::SPY` (one per index) | 15 min | `/analysis` (all tickers), `/market/overview` |
+| `analysis` | `analysis::AAPL` | `CACHE_TTL_MINUTES` (60) | `/analysis` |
+
+Only successful results are cached: errors never, and an analysis made without its earnings or with a missing index
+not either, so the next request tries again. If Redis is down, every request still works, just uncached (a WARN per
+cache miss in the log).
+
+Calls to Alpha Vantage are retried on 5xx, timeouts and connection failures (3 attempts, 2 s / 4 s backoff), never
+on rate limits or unknown tickers. After repeated failures a circuit breaker opens for 60 s, and requests fail at once
+with `503` instead of waiting for timeouts. The LLM call has its own circuit breaker (`502` while open); retries and
+timeouts for the model are the provider client's (`spring.ai.anthropic.max-retries` / `timeout`, `spring.ai.retry.*`
+for Ollama). Numbers: `resilience4j.*` in `application.yaml`. State: `/actuator/health` (details in the `local`
+profile), `/actuator/circuitbreakers`, `/actuator/retries`, metrics under `/actuator/metrics/resilience4j.*` and
+`/actuator/metrics/cache.*`.
 
 ## API
 
@@ -227,8 +252,14 @@ data are rejected and the model is asked again (up to 3 attempts), otherwise the
 ```
 
 Errors: `400` invalid ticker, `404` unknown ticker, `503` market data unavailable, `502` the LLM failed or never
-produced a valid answer. Not cached yet (Phase 7): one call costs the fundamentals and market-overview provider requests
-plus one to three LLM calls.
+produced a valid answer, `429` too many refreshes.
+
+Served from the cache for `CACHE_TTL_MINUTES` (default 60). A miss costs the provider requests not already cached
+plus one to three LLM calls. `confidence` drops from `HIGH` to `MEDIUM` when no market data was available.
+
+`?refresh=true` writes a new analysis even when one is cached (a new LLM call on the cached provider data) and
+replaces the cached one. It is limited to 10 per hour in total (`resilience4j.ratelimiter.instances.analysis-refresh`);
+beyond that it answers `429` with `Retry-After`, and the cached analysis is still available without `refresh`.
 
 ### Other endpoints
 
@@ -236,7 +267,8 @@ plus one to three LLM calls.
 |---|---|---|
 | `GET` | `/api/v1/market/overview` | Index trend and volatility labels, no LLM (see below) |
 | `GET` | `/api/v1/companies/{ticker}/fundamentals` | Computed metrics + rule-based score, no LLM (see below) |
-| `GET` | `/actuator/health` | Health check |
+| `GET` | `/actuator/health` | Health check (Redis and circuit breakers included) |
+| `GET` | `/actuator/circuitbreakers`, `/actuator/retries`, `/actuator/metrics` | Resilience and cache state |
 
 ### `GET /api/v1/companies/{ticker}/fundamentals`
 

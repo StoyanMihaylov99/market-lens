@@ -9,6 +9,8 @@ import com.service.market_lens.marketdata.MarketDataProvider;
 import com.service.market_lens.marketdata.ProviderRateLimitedException;
 import com.service.market_lens.marketdata.ProviderUnavailableException;
 import com.service.market_lens.marketdata.TickerNotFoundException;
+import io.github.resilience4j.circuitbreaker.CircuitBreaker;
+import io.github.resilience4j.retry.Retry;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.springframework.web.client.RestClient;
@@ -26,6 +28,7 @@ import java.time.ZoneOffset;
 import java.util.List;
 
 import static com.github.tomakehurst.wiremock.client.WireMock.*;
+import static com.github.tomakehurst.wiremock.stubbing.Scenario.STARTED;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
@@ -47,15 +50,19 @@ class AlphaVantageMarketDataProviderTest {
     }
 
     private static MarketDataProvider provider(WireMockRuntimeInfo wm, Duration readTimeout) {
+        return provider(wm, readTimeout, TestResilience.retry(3), TestResilience.closedCircuit());
+    }
+
+    private static MarketDataProvider provider(WireMockRuntimeInfo wm, Duration readTimeout, Retry retry,
+                                               CircuitBreaker circuitBreaker) {
         var props = new AlphaVantageProperties(URI.create(wm.getHttpBaseUrl()), Duration.ofSeconds(1), readTimeout,
                 Duration.ZERO);
         var app = new MarketLensProperties(
-                new MarketLensProperties.MarketData(AlphaVantageConfiguration.PROVIDER, KEY),
-                new MarketLensProperties.Cache(Duration.ofMinutes(60)));
+                new MarketLensProperties.MarketData(AlphaVantageConfiguration.PROVIDER, KEY));
         var config = new AlphaVantageConfiguration();
         RestClient client = config.alphaVantageRestClient(RestClient.builder(), props, app);
         return new AlphaVantageMarketDataProvider(client, JsonMapper.builder().build(),
-                new RequestThrottle(Duration.ZERO), Clock.fixed(NOW, ZoneOffset.UTC));
+                new RequestThrottle(Duration.ZERO), retry, circuitBreaker, Clock.fixed(NOW, ZoneOffset.UTC));
     }
 
     // ------------------------------------------------------------------ stub helpers
@@ -195,12 +202,137 @@ class AlphaVantageMarketDataProviderTest {
     }
 
     @Test
-    void http500IsUnavailable() {
+    void http500IsUnavailableAfterRetries() {
         stubFor(call("GLOBAL_QUOTE", "symbol", "AAPL").willReturn(serverError()));
 
         assertThatThrownBy(() -> provider.getFundamentals("AAPL"))
                 .isInstanceOf(ProviderUnavailableException.class)
                 .hasMessageContaining("HTTP 500");
+        verify(3, getRequestedFor(urlPathEqualTo("/query")));
+    }
+
+    // ------------------------------------------------------------------ resilience
+
+    @Test
+    void http503IsRetriedThenSucceeds() {
+        stubFor(call("GLOBAL_QUOTE", "symbol", "AAPL").inScenario("flaky")
+                .whenScenarioStateIs(STARTED).willReturn(aResponse().withStatus(503)).willSetStateTo("recovered"));
+        stubFor(call("GLOBAL_QUOTE", "symbol", "AAPL").inScenario("flaky")
+                .whenScenarioStateIs("recovered").willReturn(okJson(read("global_quote-AAPL.json"))));
+        replay("SYMBOL_SEARCH", "keywords", "AAPL", "symbol_search-AAPL.json");
+        replay("INCOME_STATEMENT", "symbol", "AAPL", "income_statement-AAPL.json");
+        replay("BALANCE_SHEET", "symbol", "AAPL", "balance_sheet-AAPL.json");
+        replay("CASH_FLOW", "symbol", "AAPL", "cash_flow-AAPL.json");
+
+        var fundamentals = provider.getFundamentals("AAPL");
+
+        assertThat(fundamentals.profile().ticker()).isEqualTo("AAPL");
+        verify(2, getRequestedFor(urlPathEqualTo("/query")).withQueryParam("function", equalTo("GLOBAL_QUOTE")));
+    }
+
+    @Test
+    void timeoutIsRetried(WireMockRuntimeInfo wm) {
+        stubFor(call("GLOBAL_QUOTE", "symbol", "AAPL").willReturn(okJson("{}").withFixedDelay(1_000)));
+        var slow = provider(wm, Duration.ofMillis(200));
+
+        assertThatThrownBy(() -> slow.getFundamentals("AAPL")).isInstanceOf(ProviderUnavailableException.class);
+        verify(3, getRequestedFor(urlPathEqualTo("/query")));
+    }
+
+    @Test
+    void http429IsNotRetried() {
+        stubFor(call("GLOBAL_QUOTE", "symbol", "AAPL").willReturn(aResponse().withStatus(429)));
+
+        assertThatThrownBy(() -> provider.getFundamentals("AAPL")).isInstanceOf(ProviderRateLimitedException.class);
+        verify(1, getRequestedFor(urlPathEqualTo("/query")));
+    }
+
+    @Test
+    void rateLimitBodyIsNotRetried() {
+        stubFor(call("GLOBAL_QUOTE", "symbol", "AAPL")
+                .willReturn(okJson("{\"Information\": \"Our standard API rate limit is 25 requests per day.\"}")));
+
+        assertThatThrownBy(() -> provider.getFundamentals("AAPL")).isInstanceOf(ProviderRateLimitedException.class);
+        verify(1, getRequestedFor(urlPathEqualTo("/query")));
+    }
+
+    @Test
+    void http4xxIsNotRetried() {
+        stubFor(call("GLOBAL_QUOTE", "symbol", "AAPL").willReturn(aResponse().withStatus(403)));
+
+        assertThatThrownBy(() -> provider.getFundamentals("AAPL"))
+                .isInstanceOf(ProviderUnavailableException.class)
+                .hasMessageContaining("HTTP 403");
+        verify(1, getRequestedFor(urlPathEqualTo("/query")));
+    }
+
+    @Test
+    void unreadableBodyIsNotRetried() {
+        stubFor(call("GLOBAL_QUOTE", "symbol", "AAPL")
+                .willReturn(aResponse().withStatus(200).withHeader("Content-Type", "application/json")
+                        .withBody("{not json")));
+
+        assertThatThrownBy(() -> provider.getFundamentals("AAPL")).isInstanceOf(ProviderUnavailableException.class);
+        verify(1, getRequestedFor(urlPathEqualTo("/query")));
+    }
+
+    @Test
+    void circuitOpensAfterRepeatedFailuresAndThenFailsWithoutCalling(WireMockRuntimeInfo wm) {
+        stubFor(call("GLOBAL_QUOTE", "symbol", "AAPL").willReturn(serverError()));
+        CircuitBreaker circuitBreaker = TestResilience.circuitBreaker(3);
+        var guarded = provider(wm, Duration.ofSeconds(2), TestResilience.retry(3), circuitBreaker);
+
+        assertThatThrownBy(() -> guarded.getFundamentals("AAPL")).hasMessageContaining("HTTP 500");
+        assertThat(circuitBreaker.getState()).as("3 failed attempts").isEqualTo(CircuitBreaker.State.OPEN);
+
+        assertThatThrownBy(() -> guarded.getFundamentals("AAPL"))
+                .isInstanceOf(ProviderUnavailableException.class)
+                .hasMessageContaining("circuit breaker open");
+        verify(3, getRequestedFor(urlPathEqualTo("/query"))); // the second call never reached the vendor
+    }
+
+    @Test
+    void circuitClosesAgainWhenTheVendorRecovers(WireMockRuntimeInfo wm) throws InterruptedException {
+        stubFor(call("GLOBAL_QUOTE", "symbol", "AAPL").willReturn(serverError()));
+        CircuitBreaker circuitBreaker = TestResilience.circuitBreaker(2, Duration.ofMillis(200));
+        var guarded = provider(wm, Duration.ofSeconds(2), TestResilience.retry(3), circuitBreaker);
+        assertThatThrownBy(() -> guarded.getFundamentals("AAPL")).isInstanceOf(ProviderUnavailableException.class);
+        assertThat(circuitBreaker.getState()).isEqualTo(CircuitBreaker.State.OPEN);
+
+        resetAllRequests();
+        replayFundamentals("AAPL"); // the vendor is back (newer stubs win)
+        Thread.sleep(300);          // past the open wait: the next call is the half-open trial
+
+        assertThat(guarded.getFundamentals("AAPL").profile().ticker()).isEqualTo("AAPL");
+        assertThat(circuitBreaker.getState()).isEqualTo(CircuitBreaker.State.CLOSED);
+    }
+
+    @Test
+    void retriesStopAsSoonAsTheCircuitOpens(WireMockRuntimeInfo wm) {
+        stubFor(call("GLOBAL_QUOTE", "symbol", "AAPL").willReturn(serverError()));
+        CircuitBreaker circuitBreaker = TestResilience.circuitBreaker(2);
+        var guarded = provider(wm, Duration.ofSeconds(2), TestResilience.retry(3), circuitBreaker);
+
+        assertThatThrownBy(() -> guarded.getFundamentals("AAPL"))
+                .isInstanceOf(ProviderUnavailableException.class)
+                .hasMessageContaining("HTTP 500");
+
+        assertThat(circuitBreaker.getState()).isEqualTo(CircuitBreaker.State.OPEN);
+        verify(2, getRequestedFor(urlPathEqualTo("/query"))); // not 3: the second failure opened the circuit
+    }
+
+    @Test
+    void unknownTickersAndRateLimitsDoNotOpenTheCircuit(WireMockRuntimeInfo wm) {
+        replay("GLOBAL_QUOTE", "symbol", "UNKNOWNXYZ", "global_quote-UNKNOWNXYZ.json");
+        stubFor(call("GLOBAL_QUOTE", "symbol", "AAPL").willReturn(aResponse().withStatus(429)));
+        CircuitBreaker circuitBreaker = TestResilience.circuitBreaker(2);
+        var guarded = provider(wm, Duration.ofSeconds(2), TestResilience.retry(1), circuitBreaker);
+
+        for (int i = 0; i < 3; i++) {
+            assertThatThrownBy(() -> guarded.getFundamentals("UNKNOWNXYZ")).isInstanceOf(TickerNotFoundException.class);
+            assertThatThrownBy(() -> guarded.getFundamentals("AAPL")).isInstanceOf(ProviderRateLimitedException.class);
+        }
+        assertThat(circuitBreaker.getState()).isEqualTo(CircuitBreaker.State.CLOSED);
     }
 
     @Test

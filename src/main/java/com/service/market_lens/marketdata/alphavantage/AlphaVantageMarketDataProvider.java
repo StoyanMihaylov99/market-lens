@@ -15,10 +15,14 @@ import com.service.market_lens.marketdata.alphavantage.AlphaVantageDtos.SmaRespo
 import com.service.market_lens.marketdata.alphavantage.AlphaVantageDtos.StatementsResponse;
 import com.service.market_lens.marketdata.alphavantage.AlphaVantageDtos.SymbolSearchResponse;
 import com.service.market_lens.marketdata.alphavantage.AlphaVantageDtos.TimeSeriesDailyResponse;
+import io.github.resilience4j.circuitbreaker.CallNotPermittedException;
+import io.github.resilience4j.circuitbreaker.CircuitBreaker;
+import io.github.resilience4j.retry.Retry;
 import org.jspecify.annotations.Nullable;
 import org.springframework.core.NestedExceptionUtils;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.HttpStatusCode;
+import org.springframework.web.client.ResourceAccessException;
 import org.springframework.web.client.RestClient;
 import org.springframework.web.client.RestClientException;
 import tools.jackson.core.JacksonException;
@@ -32,13 +36,21 @@ import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Objects;
+import java.util.function.Supplier;
 import java.util.stream.Collectors;
 
 /**
  * {@link MarketDataProvider} backed by Alpha Vantage's free tier.
  * <p>
- * Every call goes through {@link #query}: throttle → HTTP GET → HTTP-status mapping → body classification
- * ({@link AlphaVantageResponses}) → DTO. Mapping to domain records is delegated to {@link AlphaVantageMapper}.
+ * Every call goes through {@link #query}: retry → throttle → circuit breaker → HTTP GET → HTTP-status mapping → body
+ * classification ({@link AlphaVantageResponses}) → DTO. Mapping to domain records is delegated to
+ * {@link AlphaVantageMapper}.
+ * <p>
+ * Resilience (Resilience4j, instances named {@code alphavantage} in {@code resilience4j.*}): only
+ * {@link TransientFailure}s — HTTP 5xx, timeouts, connection failures — are retried (with backoff) and counted by the
+ * circuit breaker. Each attempt waits for its own throttle slot, so a retry never bursts. While the circuit is open,
+ * calls fail at once with {@link ProviderUnavailableException} without waiting for a slot. The throttle sits
+ * <em>outside</em> the circuit breaker: queueing for a slot is not the vendor being slow.
  * <p>
  * Request cost (free tier: 25/day): fundamentals 5, earnings 2, each index 2. The quote is fetched first so an
  * unknown ticker costs one request, not five.
@@ -51,12 +63,17 @@ final class AlphaVantageMarketDataProvider implements MarketDataProvider {
     private final RestClient restClient;
     private final JsonMapper json;
     private final RequestThrottle throttle;
+    private final Retry retry;
+    private final CircuitBreaker circuitBreaker;
     private final Clock clock;
 
-    AlphaVantageMarketDataProvider(RestClient restClient, JsonMapper json, RequestThrottle throttle, Clock clock) {
+    AlphaVantageMarketDataProvider(RestClient restClient, JsonMapper json, RequestThrottle throttle, Retry retry,
+                                   CircuitBreaker circuitBreaker, Clock clock) {
         this.restClient = Objects.requireNonNull(restClient);
         this.json = Objects.requireNonNull(json);
         this.throttle = Objects.requireNonNull(throttle);
+        this.retry = Objects.requireNonNull(retry);
+        this.circuitBreaker = Objects.requireNonNull(circuitBreaker);
         this.clock = Objects.requireNonNull(clock);
     }
 
@@ -127,26 +144,7 @@ final class AlphaVantageMarketDataProvider implements MarketDataProvider {
                 .map(name -> name + "={" + name + "}")
                 .collect(Collectors.joining("&", "/query?", ""));
 
-        throttle.acquire();
-        String raw;
-        try {
-            raw = restClient.get()
-                    .uri(template, vars)
-                    .retrieve()
-                    .onStatus(status -> status.value() == HttpStatus.TOO_MANY_REQUESTS.value(), (request, response) -> {
-                        throw new ProviderRateLimitedException(PROVIDER, retryAfter(response.getHeaders().getFirst("Retry-After")));
-                    })
-                    .onStatus(HttpStatusCode::isError, (request, response) -> {
-                        throw new ProviderUnavailableException(PROVIDER,
-                                "HTTP " + response.getStatusCode().value() + " for " + function, null);
-                    })
-                    .body(String.class);
-        } catch (RestClientException e) {
-            // timeouts, connection failures, unreadable responses. Only the root cause's class name goes into the
-            // message (e.g. "HttpTimeoutException"), never its text, so a URL can never end up in a log line.
-            throw new ProviderUnavailableException(PROVIDER, "request failed for " + function + " ("
-                    + NestedExceptionUtils.getMostSpecificCause(e).getClass().getSimpleName() + ")", e);
-        }
+        String raw = resilient(function, () -> exchange(template, vars, function));
 
         JsonNode body;
         try {
@@ -156,6 +154,87 @@ final class AlphaVantageMarketDataProvider implements MarketDataProvider {
         }
         AlphaVantageResponses.check(function, symbol, body);
         return body;
+    }
+
+    /**
+     * Runs one exchange with retry and circuit breaker; see the class comment for the order.
+     *
+     * @throws ProviderUnavailableException when retries are exhausted or the circuit is open
+     */
+    private String resilient(String function, Supplier<String> exchange) {
+        try {
+            return retry.executeSupplier(() -> {
+                failFastIfOpen();
+                throttle.acquire();
+                try {
+                    return circuitBreaker.executeSupplier(exchange);
+                } catch (TransientFailure e) {
+                    if (isOpen(circuitBreaker)) { // this failure opened the circuit: don't wait for a doomed retry
+                        throw e.failure();
+                    }
+                    throw e;
+                }
+            });
+        } catch (TransientFailure e) {
+            throw e.failure();
+        } catch (CallNotPermittedException e) {
+            throw new ProviderUnavailableException(PROVIDER, "circuit breaker open, not calling " + function, null);
+        }
+    }
+
+    /**
+     * Fails before waiting for a throttle slot that would not be used. Asks the circuit breaker itself (rather than
+     * reading its state) and hands the permission back: asking is what moves an OPEN circuit to HALF_OPEN once its wait
+     * is over, so a state check alone would keep the circuit open forever.
+     */
+    private void failFastIfOpen() {
+        if (!circuitBreaker.tryAcquirePermission()) {
+            throw CallNotPermittedException.createCallNotPermittedException(circuitBreaker);
+        }
+        circuitBreaker.releasePermission(); // the call below acquires its own
+    }
+
+    private static boolean isOpen(CircuitBreaker circuitBreaker) {
+        var state = circuitBreaker.getState();
+        return state == CircuitBreaker.State.OPEN || state == CircuitBreaker.State.FORCED_OPEN;
+    }
+
+    /**
+     * The HTTP GET itself. Failures worth retrying (5xx, timeouts, connection failures) are thrown as
+     * {@link TransientFailure}; a 429 or another 4xx fails at once.
+     */
+    private String exchange(String template, Map<String, String> vars, String function) {
+        try {
+            return restClient.get()
+                    .uri(template, vars)
+                    .retrieve()
+                    .onStatus(status -> status.value() == HttpStatus.TOO_MANY_REQUESTS.value(), (request, response) -> {
+                        throw new ProviderRateLimitedException(PROVIDER, retryAfter(response.getHeaders().getFirst("Retry-After")));
+                    })
+                    .onStatus(HttpStatusCode::is5xxServerError, (request, response) -> {
+                        throw new TransientFailure(new ProviderUnavailableException(PROVIDER,
+                                "HTTP " + response.getStatusCode().value() + " for " + function, null));
+                    })
+                    .onStatus(HttpStatusCode::isError, (request, response) -> {
+                        throw new ProviderUnavailableException(PROVIDER,
+                                "HTTP " + response.getStatusCode().value() + " for " + function, null);
+                    })
+                    .body(String.class);
+        } catch (ResourceAccessException e) {
+            // timeouts and connection failures: worth another attempt
+            throw new TransientFailure(requestFailed(function, e));
+        } catch (RestClientException e) {
+            throw requestFailed(function, e);
+        }
+    }
+
+    /**
+     * Only the root cause's class name goes into the message (e.g. "HttpTimeoutException"), never its text, so a URL
+     * (which carries the API key) can never end up in a log line.
+     */
+    private static ProviderUnavailableException requestFailed(String function, RestClientException e) {
+        return new ProviderUnavailableException(PROVIDER, "request failed for " + function + " ("
+                + NestedExceptionUtils.getMostSpecificCause(e).getClass().getSimpleName() + ")", e);
     }
 
     private interface Converter<T> {

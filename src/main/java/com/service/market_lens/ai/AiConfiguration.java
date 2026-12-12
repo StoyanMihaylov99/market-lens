@@ -1,6 +1,8 @@
 package com.service.market_lens.ai;
 
 import com.anthropic.models.messages.OutputConfig;
+import io.github.resilience4j.circuitbreaker.CircuitBreaker;
+import io.github.resilience4j.circuitbreaker.CircuitBreakerRegistry;
 import org.springframework.ai.anthropic.AnthropicChatModel;
 import org.springframework.ai.anthropic.AnthropicChatOptions;
 import org.springframework.ai.chat.client.ChatClient;
@@ -20,6 +22,9 @@ import org.springframework.context.annotation.Configuration;
  */
 @Configuration(proxyBeanMethods = false)
 class AiConfiguration {
+
+    /** Name of the Resilience4j circuit breaker around model calls. */
+    static final String CIRCUIT_BREAKER = "llm";
 
     private static final Logger log = LoggerFactory.getLogger(AiConfiguration.class);
 
@@ -49,10 +54,15 @@ class AiConfiguration {
         return options;
     }
 
+    /** Circuit breaker {@code llm}: thresholds in {@code resilience4j.circuitbreaker.instances.llm}. */
     @Bean
     StructuredOutputClient structuredOutputClient(ChatClient chatClient, StructuredOutputChatOptions options,
-                                                  jakarta.validation.Validator validator, AiProperties properties) {
-        return new ChatClientStructuredOutput(chatClient, options, validator, properties.maxAttempts());
+                                                  jakarta.validation.Validator validator, AiProperties properties,
+                                                  CircuitBreakerRegistry circuitBreakerRegistry) {
+        CircuitBreaker circuitBreaker = circuitBreakerRegistry.circuitBreaker(CIRCUIT_BREAKER);
+        circuitBreaker.getEventPublisher().onStateTransition(event -> log.warn("LLM circuit breaker: {}",
+                event.getStateTransition()));
+        return new ChatClientStructuredOutput(chatClient, options, validator, properties.maxAttempts(), circuitBreaker);
     }
 
     private static OutputConfig.Effort effort(AiProperties.Effort effort) {

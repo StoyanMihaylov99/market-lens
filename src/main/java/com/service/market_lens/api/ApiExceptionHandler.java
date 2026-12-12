@@ -1,6 +1,7 @@
 package com.service.market_lens.api;
 
 import com.service.market_lens.ai.LlmException;
+import com.service.market_lens.analysis.RefreshRateLimitedException;
 import com.service.market_lens.marketdata.MarketDataException;
 import com.service.market_lens.marketdata.ProviderRateLimitedException;
 import com.service.market_lens.marketdata.ProviderUnavailableException;
@@ -56,6 +57,15 @@ class ApiExceptionHandler extends ResponseEntityExceptionHandler {
         log.warn("Analysis failed: {}", exception.getMessage(), exception.getCause());
         return problem(HttpStatus.BAD_GATEWAY, "Analysis failed",
                 "The language model did not produce a valid analysis. Try again later.", null);
+    }
+
+    /** Too many {@code ?refresh=true}: the client's own doing, so 429 (unlike a provider rate limit, which is 503). */
+    @ExceptionHandler(RefreshRateLimitedException.class)
+    ResponseEntity<ProblemDetail> refreshLimited(RefreshRateLimitedException exception) {
+        return problem(HttpStatus.TOO_MANY_REQUESTS, "Refresh limit reached",
+                "Too many analysis refreshes. Request the analysis without refresh to get the cached one, "
+                        + "or try again later.",
+                wholeSecondsRoundedUp(exception.retryAfter()));
     }
 
     /** {@code Retry-After} is in whole seconds; round up so obeying clients never retry too early. At least 1. */
