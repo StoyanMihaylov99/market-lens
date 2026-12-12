@@ -15,6 +15,7 @@ AI-assisted stock analysis backend. Give it a ticker; it pulls fundamentals, the
 - [Getting started](#getting-started)
 - [Configuration](#configuration)
 - [API](#api)
+- [MCP tools](#mcp-tools)
 - [Project structure](#project-structure)
 - [Design decisions](#design-decisions)
 - [Testing](#testing)
@@ -48,8 +49,11 @@ flowchart LR
     Client[Client / curl / UI] -->|GET /api/v1/analysis/AAPL| API[Spring Boot REST API]
     API --> Orchestrator[Analysis Service]
     Orchestrator --> Cache[(Redis cache)]
-    Orchestrator --> MCP[MCP tools: market data]
-    MCP --> Ext[(External market data APIs)]
+    Orchestrator --> Provider[Market data provider]
+    Provider --> Ext[(External market data APIs)]
+    McpClient[MCP client / AI agent] -->|POST /mcp| MCP[MCP tools]
+    MCP --> Provider
+    MCP --> Metrics
     Orchestrator --> Metrics[Metrics Engine<br/>deterministic Java]
     Metrics --> Rules[Rule-based scoring]
     Orchestrator --> LLM[Spring AI ChatClient]
@@ -64,7 +68,7 @@ flowchart LR
 
 1. Client calls `GET /api/v1/analysis/{ticker}`.
 2. Service checks Redis for a fresh cached result.
-3. On a miss, market-data tools fetch fundamentals, the last two earnings reports and index data (in parallel).
+3. On a miss, the market-data provider fetches fundamentals, the last two earnings reports and index data (in parallel).
 4. The metrics engine calculates ratios and a rule-based score.
 5. The prompt is assembled from the computed data and sent through Spring AI.
 6. The model's response is mapped to a typed Java record (structured output), validated, cached and returned.
@@ -188,6 +192,7 @@ curl http://localhost:8080/api/v1/analysis/AAPL
 | `OLLAMA_BASE_URL` | Ollama address when the app runs on the host (compose sets the container value) | `http://localhost:11434` |
 | `REDIS_HOST` / `REDIS_PORT` | Redis connection | `redis` / `6379` |
 | `CACHE_TTL_MINUTES` | Cache lifetime for analysis results (provider data has its own TTLs, see below) | `60` |
+| `MCP_SERVER_ENABLED` | Serve the MCP tools at `/mcp` (see [MCP tools](#mcp-tools)) | `true` |
 
 Scoring thresholds and rule weights are not secrets and have no env vars; they live under `marketlens.scoring` in
 `src/main/resources/scoring.yaml`, imported by `application.yaml` (fractions as decimals: `0.05` = 5%). Any Spring property can still be overridden from the
@@ -267,6 +272,7 @@ beyond that it answers `429` with `Retry-After`, and the cached analysis is stil
 |---|---|---|
 | `GET` | `/api/v1/market/overview` | Index trend and volatility labels, no LLM (see below) |
 | `GET` | `/api/v1/companies/{ticker}/fundamentals` | Computed metrics + rule-based score, no LLM (see below) |
+| `POST` | `/mcp` | MCP endpoint (Streamable HTTP) for MCP clients, see [MCP tools](#mcp-tools) |
 | `GET` | `/actuator/health` | Health check (Redis and circuit breakers included) |
 | `GET` | `/actuator/circuitbreakers`, `/actuator/retries`, `/actuator/metrics` | Resilience and cache state |
 
@@ -338,6 +344,51 @@ available does the call fail with `503`.
 }
 ```
 
+## MCP tools
+
+The same deterministic data is available as [Model Context Protocol](https://modelcontextprotocol.io) tools, so an
+AI assistant or agent can look companies up itself. The server runs inside the app, on the same port, at
+`http://localhost:8080/mcp` (Streamable HTTP transport). Turn it off with `MCP_SERVER_ENABLED=false`.
+
+| Tool | Arguments | Returns |
+|---|---|---|
+| `get_company_fundamentals` | `ticker` | Computed metrics, rule-based score and every rule's outcome (as `/fundamentals`) |
+| `get_recent_earnings` | `ticker` | The latest two earnings releases compared: QoQ growth, EPS/revenue surprise, notable changes |
+| `get_market_overview` | — | Index trend and volatility labels (as `/market/overview`) |
+
+No tool calls the LLM: the numbers come from the same code, caches, retries and circuit breaker as the REST endpoints,
+and fractions are decimals (`0.04` = 4%), which the tool descriptions tell the model. Failures (invalid or unknown
+ticker, provider down or out of quota) come back as tool errors with a short message.
+
+**Connect a client.** Claude Code:
+
+```bash
+claude mcp add --transport http market-lens http://localhost:8080/mcp
+```
+
+Any client that supports Streamable HTTP takes the URL; the usual JSON config (e.g. a project `.mcp.json`):
+
+```json
+{
+  "mcpServers": {
+    "market-lens": { "type": "http", "url": "http://localhost:8080/mcp" }
+  }
+}
+```
+
+Clients that only start local (stdio) servers can go through a bridge such as `mcp-remote`
+(`"command": "npx", "args": ["-y", "mcp-remote", "http://localhost:8080/mcp"]`). To try the tools by hand, run the
+MCP Inspector (`npx @modelcontextprotocol/inspector`) and connect it to the URL above. With the
+[mock stack](#run-with-mock-data-no-api-key-needed) the tools answer for `AAPL` and `PLUG` without an API key.
+
+Good to know:
+- The first call for a ticker makes several provider requests, 12 s apart on the free tier, so it can take a minute
+  or more; raise the client's tool timeout if it gives up. Repeat calls are served from the cache.
+- Tool calls are limited to 30 per minute in total (`resilience4j.ratelimiter.instances.mcp-tools`): an agent can fan
+  out over many tickers, and the provider's free tier allows 25 requests a day.
+- There is no authentication, as for the REST API: keep the port private. Browser requests from other origins are
+  rejected (`marketlens.mcp.allowed-origins`, default `localhost`/`127.0.0.1` on any port).
+
 ## Project structure
 
 ```
@@ -346,7 +397,7 @@ market-lens/
 │   ├── api/            # REST controllers, DTOs, exception handling
 │   ├── analysis/       # Orchestration, scoring, prompt building
 │   ├── marketdata/     # Provider interface + implementations
-│   ├── mcp/            # MCP server / tool definitions
+│   ├── mcp/            # MCP server: tools over the deterministic services
 │   ├── ai/             # Spring AI configuration, structured output models
 │   ├── cache/          # Redis configuration
 │   └── config/         # Properties, resilience config
@@ -362,7 +413,7 @@ market-lens/
 - **Deterministic numbers, LLM narrative.** Metrics and the base score are computed in code; the model explains them. Easier to test, no invented figures.
 - **Structured output.** The LLM must return JSON that maps to a Java record. Invalid output is rejected and retried, not passed through.
 - **Provider abstraction.** `MarketDataProvider` interface keeps vendors replaceable.
-- **MCP for tools.** Market data capabilities are exposed as MCP tools so the model can request what it needs and other MCP clients can reuse them.
+- **MCP for tools.** The deterministic market data is exposed as MCP tools so other MCP clients and agents can reuse it. The analysis LLM doesn't call them: everything it needs is computed before the call and is already in the prompt.
 - **Cache first.** Fundamentals change quarterly, so aggressive caching is both cheaper and kinder to free-tier limits.
 - **Multi-stage Docker build, non-root user.** Small image, no secrets baked in, OCI-compatible for Podman rootless.
 - **Honest output.** Every response carries a disclaimer, a confidence level and the data timestamp.
@@ -379,6 +430,7 @@ market-lens/
 - Provider clients: in-process WireMock (runs inside the test JVM, no Docker), no real API calls in CI
 - LLM layer: mocked `ChatClient`; prompt and output-mapping tests
 - Redis: Testcontainers (`*IT`, needs a Docker/Podman socket)
+- MCP: tool unit tests, plus an MCP client that connects to the running app, lists the tools and calls each one
 - Demo / manual runs without API keys: see [Run with mock data](#run-with-mock-data-no-api-key-needed)
 
 ## License

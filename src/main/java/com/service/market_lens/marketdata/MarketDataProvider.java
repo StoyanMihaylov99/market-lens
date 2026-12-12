@@ -9,7 +9,8 @@ import java.util.List;
  * <p>
  * Contract for every implementation:
  * <ul>
- *   <li>Tickers and symbols are passed as given; validation and normalisation happen at the API edge.</li>
+ *   <li>Tickers and symbols are passed as given; validation and normalisation happen at the edges (REST API,
+ *       MCP tools; see {@link Tickers}).</li>
  *   <li>Unknown ticker or symbol → {@link TickerNotFoundException}. A known ticker that simply has no data of the
  *       requested kind → empty list, not an exception.</li>
  *   <li>Vendor outage, timeout or unreadable response → {@link ProviderUnavailableException}.</li>

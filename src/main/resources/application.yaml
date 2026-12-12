@@ -19,6 +19,22 @@ spring:
       base-url: ${OLLAMA_BASE_URL:http://localhost:11434}
       chat:
         model: ${LLM_MODEL:llama3.2}
+    mcp:
+      server:                                # MCP server (mcp package): tools for external MCP clients, at /mcp
+        enabled: ${MCP_SERVER_ENABLED:true}  # false = no MCP endpoint and no tool beans
+        name: market-lens
+        version: '@project.version@'         # filled in by Maven at build time
+        protocol: streamable                 # Streamable HTTP on the app's own port
+        instructions: >-
+          Deterministic stock data: computed fundamentals and a rule-based score, the latest two earnings releases,
+          and the broad market trend. Numbers are computed in code from third-party data; ratios and growth rates
+          are decimal fractions (0.04 = 4%). Not financial advice.
+        capabilities:                        # tools only: no resources, prompts or completions
+          resource: false
+          prompt: false
+          completion: false
+        annotation-scanner:
+          enabled: false                     # tools are registered as a ToolCallbackProvider, not via @McpTool
     retry:                                   # Spring AI's retry for Ollama (default: 10 attempts, minutes of backoff)
       max-attempts: 3
       backoff:
@@ -70,6 +86,11 @@ marketlens:
       connect-timeout: 5s
       read-timeout: 30s                      # 10s was too short: SMA / TIME_SERIES_DAILY took longer (2026-12-02)
       min-request-interval: 12s              # free tier rejects bursts (1s was too short); 25/day cap → caching (Phase 7)
+  mcp:                                      # bound to McpProperties (mcp); the endpoint itself is spring.ai.mcp.server
+    allowed-origins:                         # browser Origin headers accepted at /mcp; others get 403 (DNS rebinding)
+      - http://localhost:*
+      - http://127.0.0.1:*
+    session-idle-timeout: 30m                # drop MCP sessions that sent nothing for this long
   ai:                                       # bound to AiProperties (ai): how the LLM is called
     max-attempts: 3                          # invalid output is retried with the problems as feedback
     anthropic-effort: medium                 # Claude: effort replaces temperature (current models reject temperature)
@@ -120,3 +141,8 @@ resilience4j:
         limit-refresh-period: 1h
         timeout-duration: 0s                 # reject at once (429), don't make the client wait
         register-health-indicator: false     # running out of refreshes is not an app health problem
+      mcp-tools:                             # every MCP tool call; an agent can fan out over many tickers
+        limit-for-period: 30
+        limit-refresh-period: 1m
+        timeout-duration: 0s                 # reject at once with a tool error, don't hold the call
+        register-health-indicator: false
