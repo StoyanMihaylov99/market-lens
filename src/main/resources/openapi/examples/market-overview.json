@@ -1,0 +1,27 @@
+{
+  "summary": "SPY only, as in mock mode (the default configuration has SPY, QQQ and DIA)",
+  "value": {
+    "indices": [
+      {
+        "symbol": "SPY",
+        "name": "S&P 500 (SPY)",
+        "asOf": "2026-11-19",
+        "price": 715.8700,
+        "changePercent": -0.0196,
+        "fiftyDayAverage": 761.6694,
+        "twoHundredDayAverage": 730.2056,
+        "distanceFromFiftyDay": -0.0601,
+        "distanceFromTwoHundredDay": -0.0196,
+        "volatility": 0.2345,
+        "trend": "DOWNTREND",
+        "volatilityLevel": "MODERATE"
+      }
+    ],
+    "unavailable": [],
+    "overallTrend": "DOWNTREND",
+    "overallVolatility": "MODERATE",
+    "description": "The broad market is in a downtrend (1 of 1 index); volatility is moderate.",
+    "asOf": "2026-11-19",
+    "disclaimer": "For information only. Computed from third-party data that may be incomplete or delayed. Not financial advice."
+  }
+}

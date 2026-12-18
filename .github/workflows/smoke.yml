@@ -1,0 +1,56 @@
+name: smoke
+
+# Real-API smoke test (RealApiSmokeIT): catches Alpha Vantage API drift that the recorded fixtures in PR CI can't.
+# Non-blocking: not a required check and never run on PRs. Needs repository secrets:
+#   MARKET_DATA_API_KEY  (required; without it the tests are skipped)
+#   LLM_API_KEY          (optional, Anthropic; with it the full analysis incl. the model is checked)
+# Weekly rather than nightly: a run spends 9 of the free tier's 25 Alpha Vantage requests a day.
+on:
+  schedule:
+    - cron: '23 5 * * 1'              # Mondays 05:23 UTC
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: smoke
+  cancel-in-progress: false
+
+jobs:
+  smoke:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    env:
+      MARKET_DATA_API_KEY: ${{ secrets.MARKET_DATA_API_KEY }}
+      LLM_API_KEY: ${{ secrets.LLM_API_KEY }}
+      LLM_PROVIDER: anthropic
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v7
+
+      - name: Set up JDK 21
+        uses: actions/setup-java@v6
+        with:
+          distribution: temurin
+          java-version: '21'
+          cache: maven
+
+      - name: Check secrets
+        run: |
+          if [ -z "$MARKET_DATA_API_KEY" ]; then
+            echo "::warning::MARKET_DATA_API_KEY is not set: the smoke tests will be skipped"
+          fi
+
+      - name: Smoke test against the real APIs
+        run: ./mvnw -B verify -Psmoke
+
+      # Only on failure, to diagnose it. The key is sent by an interceptor, so request URLs in messages don't carry it.
+      - name: Upload reports
+        if: failure()
+        uses: actions/upload-artifact@v7
+        with:
+          name: smoke-reports
+          path: target/failsafe-reports/
+          if-no-files-found: ignore
+          retention-days: 7

@@ -54,6 +54,17 @@ spring:
 server:
   port: ${SERVER_PORT:8080}
 
+springdoc:                                   # OpenAPI document (api.OpenApiConfiguration) and Swagger UI
+  paths-to-match: /api/**                    # the REST API only: not /mcp (MCP clients discover tools themselves), not actuator
+  override-with-generic-response: false      # error responses are documented per endpoint, not every advice on every one
+  writer-with-order-by-keys: true            # stable key order, so changes to /v3/api-docs diff cleanly
+  api-docs:
+    path: /v3/api-docs                       # also /v3/api-docs.yaml
+  swagger-ui:
+    path: /swagger-ui.html                   # redirects to /swagger-ui/index.html
+    display-request-duration: true
+    tags-sorter: alpha
+
 management:
   endpoints:
     web:

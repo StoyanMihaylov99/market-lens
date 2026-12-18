@@ -1,0 +1,4 @@
+{
+  "summary": "The provider's request limit is reached",
+  "value": { "title": "Market data rate limit reached", "status": 503, "detail": "The market data provider's request limit has been reached. Try again later.", "instance": "/api/v1/companies/AAPL/fundamentals" }
+}

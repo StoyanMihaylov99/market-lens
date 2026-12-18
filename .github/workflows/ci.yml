@@ -16,32 +16,103 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
+  # Tests, coverage gates and the OpenAPI document. No secrets, no real external calls (works for fork PRs).
   build:
     runs-on: ubuntu-latest
     timeout-minutes: 20
     steps:
       - name: Checkout
-        uses: actions/checkout@v4
+        uses: actions/checkout@v7
 
       - name: Set up JDK 21
-        uses: actions/setup-java@v4
+        uses: actions/setup-java@v6
         with:
           distribution: temurin
           java-version: '21'
           cache: maven                # caches ~/.m2/repository, keyed on pom.xml hash
 
-      # test (Surefire: *Test, *Tests) + integration-test (Failsafe: *IT, Docker is built into the runner)
+      # test (Surefire: *Test, *Tests) + integration-test (Failsafe: *IT, Testcontainers on the runner's Docker)
+      # + verify (JaCoCo report and coverage gates, see pom.xml). OpenApiDocsTest writes target/openapi.json.
       - name: Build and test
         run: ./mvnw -B verify
 
       # Runs even when the build failed -- that's exactly when the reports are needed.
-      - name: Upload test reports
+      - name: Coverage summary
+        if: always() && hashFiles('target/site/jacoco/jacoco.csv') != ''
+        run: |
+          csv=target/site/jacoco/jacoco.csv
+          pct() { awk -v c="$1" -v m="$2" 'BEGIN { if (c + m) printf "%.1f%%", 100 * c / (c + m); else printf "-" }'; }
+          {
+            echo "### Coverage"; echo; echo "| Package | Lines | Branches |"; echo "|---|---:|---:|"
+            # jacoco.csv: GROUP,PACKAGE,CLASS,INSTRUCTION_MISSED,INSTRUCTION_COVERED,BRANCH_MISSED,BRANCH_COVERED,LINE_MISSED,LINE_COVERED,...
+            awk -F, 'NR > 1 { lm[$2] += $8; lc[$2] += $9; bm[$2] += $6; bc[$2] += $7 }
+                     END { for (p in lm) print p, lc[p], lm[p], bc[p], bm[p] }' "$csv" | sort |
+              while read -r p lc lm bc bm; do echo "| \`$p\` | $(pct "$lc" "$lm") | $(pct "$bc" "$bm") |"; done
+            read -r lc lm bc bm < <(awk -F, 'NR > 1 { lc += $9; lm += $8; bc += $7; bm += $6 } END { print lc, lm, bc, bm }' "$csv")
+            echo "| **Total** | **$(pct "$lc" "$lm")** | **$(pct "$bc" "$bm")** |"
+          } >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Upload test and coverage reports
         if: always()
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7
         with:
           name: test-reports
           path: |
             target/surefire-reports/
             target/failsafe-reports/
+            target/site/jacoco/
           if-no-files-found: ignore
           retention-days: 7
+
+      - name: Upload OpenAPI document
+        if: always()
+        uses: actions/upload-artifact@v7
+        with:
+          name: openapi
+          path: target/openapi.json
+          if-no-files-found: ignore
+          retention-days: 30
+
+  # The container image builds and the app starts in it: the mock stack (app + Redis + WireMock replaying recorded
+  # Alpha Vantage data) must come up healthy and answer. The image is not pushed (release.yml does that for tags).
+  image:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v7
+
+      - name: Set up Docker Buildx
+        uses: docker/setup-buildx-action@v4
+
+      - name: Build image
+        uses: docker/build-push-action@v7
+        with:
+          context: .
+          load: true                  # into the local Docker, for the compose smoke test below
+          push: false
+          tags: market-lens:local     # the tag compose.yaml uses, so compose runs this image instead of building
+          cache-from: type=gha
+          cache-to: type=gha,mode=max
+
+      - name: Start the mock stack
+        run: |
+          cp .env.example .env        # compose reads .env; the mock profile needs no keys
+          docker compose -f compose.yaml -f compose.mock.yaml up --no-build --detach --wait --wait-timeout 180
+
+      - name: Smoke test
+        run: |
+          set -euo pipefail
+          curl -fsS http://localhost:8080/actuator/health/readiness
+          curl -fsS http://localhost:8080/api/v1/companies/AAPL/fundamentals | jq -e '.ticker == "AAPL" and .score.value != null'
+          curl -fsS http://localhost:8080/api/v1/market/overview | jq -e '.indices | length > 0'
+          curl -fsS http://localhost:8080/v3/api-docs | jq -e '.info.title == "MarketLens API"'
+          test "$(curl -s -o /dev/null -w '%{http_code}' http://localhost:8080/api/v1/companies/XYZQ/fundamentals)" = 404
+
+      - name: App logs
+        if: failure()
+        run: docker compose -f compose.yaml -f compose.mock.yaml logs app
+
+      - name: Stop the mock stack
+        if: always()
+        run: docker compose -f compose.yaml -f compose.mock.yaml down --volumes

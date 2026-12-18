@@ -1,5 +1,8 @@
 # MarketLens
 
+[![ci](https://github.com/StoyanMihaylov99/market-lens/actions/workflows/ci.yml/badge.svg)](https://github.com/StoyanMihaylov99/market-lens/actions/workflows/ci.yml)
+[![License: MIT](https://img.shields.io/badge/license-MIT-blue.svg)](LICENSE)
+
 AI-assisted stock analysis backend. Give it a ticker; it pulls fundamentals, the two most recent earnings reports and the broader market context, then returns a structured **BUY / HOLD / SELL** view with the reasoning behind it.
 
 > ⚠️ **Disclaimer:** MarketLens is a portfolio/educational project. Output is **not financial advice**. LLMs can be wrong; never trade on this alone.
@@ -19,6 +22,7 @@ AI-assisted stock analysis backend. Give it a ticker; it pulls fundamentals, the
 - [Project structure](#project-structure)
 - [Design decisions](#design-decisions)
 - [Testing](#testing)
+- [CI/CD](#cicd)
 - [Roadmap](#roadmap)
 - [License](#license)
 
@@ -102,8 +106,8 @@ Most providers have a free tier with tight rate limits. That is exactly why the 
 
 ## Getting started
 
-> ℹ️ The container setup below works today (app + Redis, health check at `/actuator/health`).
-> The `/api/v1/...` endpoints and Swagger UI arrive in later phases — see [`context/ROADMAP.md`](context/ROADMAP.md).
+> **Fastest way to try it:** the [mock stack](#run-with-mock-data-no-api-key-needed) needs no API key, then open
+> Swagger UI at `http://localhost:8080/swagger-ui.html`.
 
 ### Prerequisites
 
@@ -132,6 +136,18 @@ podman compose up --build
 ```
 
 The API is then available at `http://localhost:8080` and Swagger UI at `http://localhost:8080/swagger-ui.html`.
+
+### Run the released image
+
+Each version tag publishes an image to GitHub Container Registry (`linux/amd64` and `linux/arm64`):
+
+```bash
+docker pull ghcr.io/stoyanmihaylov99/market-lens:0.1.0
+docker run --rm -p 8080:8080 --env-file .env ghcr.io/stoyanmihaylov99/market-lens:0.1.0
+```
+
+Without a Redis next to it the app runs uncached (see [Caching](#caching-and-resilience)); for the full stack use
+`docker compose up` from a checkout, or point `REDIS_HOST` at a Redis of your own.
 
 ### Run locally (without containers for the app)
 
@@ -224,6 +240,20 @@ profile), `/actuator/circuitbreakers`, `/actuator/retries`, metrics under `/actu
 
 ## API
 
+### API documentation (OpenAPI)
+
+Interactive documentation with request examples and every error response: **Swagger UI** at
+`http://localhost:8080/swagger-ui.html`. The OpenAPI 3.1 document itself is at `/v3/api-docs` (JSON) and
+`/v3/api-docs.yaml`, generated from the code by [springdoc-openapi](https://springdoc.org); CI keeps a copy of each
+build's document as the `openapi` artifact.
+
+![Swagger UI](docs/images/swagger-ui.png)
+
+The examples in the document are real responses (recorded `AAPL`/`SPY` data), and tests check that they still match the
+response records and the error handler. Required and nullable fields follow the Java records, so generated clients get
+exact types. To switch the UI or the document off, e.g. on a public deployment: `SPRINGDOC_SWAGGER_UI_ENABLED=false`,
+`SPRINGDOC_API_DOCS_ENABLED=false`.
+
 ### `GET /api/v1/analysis/{ticker}`
 
 The full analysis. Every number, the score, the confidence and the market labels come from code (identical to
@@ -273,6 +303,7 @@ beyond that it answers `429` with `Retry-After`, and the cached analysis is stil
 | `GET` | `/api/v1/market/overview` | Index trend and volatility labels, no LLM (see below) |
 | `GET` | `/api/v1/companies/{ticker}/fundamentals` | Computed metrics + rule-based score, no LLM (see below) |
 | `POST` | `/mcp` | MCP endpoint (Streamable HTTP) for MCP clients, see [MCP tools](#mcp-tools) |
+| `GET` | `/swagger-ui.html`, `/v3/api-docs` | API documentation, see [above](#api-documentation-openapi) |
 | `GET` | `/actuator/health` | Health check (Redis and circuit breakers included) |
 | `GET` | `/actuator/circuitbreakers`, `/actuator/retries`, `/actuator/metrics` | Resilience and cache state |
 
@@ -401,9 +432,12 @@ market-lens/
 │   ├── ai/             # Spring AI configuration, structured output models
 │   ├── cache/          # Redis configuration
 │   └── config/         # Properties, resilience config
+├── src/main/resources/openapi/examples/   # response examples in the OpenAPI document
 ├── src/test/
+├── wiremock/mappings/  # mock mode: Alpha Vantage stubs over the recorded fixtures
+├── .github/            # CI workflows, Dependabot
 ├── Dockerfile
-├── compose.yaml
+├── compose.yaml        # app + Redis (compose.mock.yaml adds WireMock)
 ├── .env.example
 └── README.md
 ```
@@ -431,7 +465,37 @@ market-lens/
 - LLM layer: mocked `ChatClient`; prompt and output-mapping tests
 - Redis: Testcontainers (`*IT`, needs a Docker/Podman socket)
 - MCP: tool unit tests, plus an MCP client that connects to the running app, lists the tools and calls each one
+- API documentation: the generated OpenAPI document (endpoints, error responses, nullability), and its examples
+  checked against the response records and the exception handler
+- Coverage: JaCoCo over unit and integration tests, report in `target/site/jacoco/`. `verify` fails below 90% lines /
+  80% branches overall, or 95% lines / 90% branches in `metrics` and `analysis.scoring` (every number comes from there)
+- Real APIs, by hand: `MARKET_DATA_API_KEY=... ./mvnw verify -Psmoke` runs only `*SmokeIT` against the real Alpha
+  Vantage (9 requests) and, with `LLM_API_KEY` and `LLM_PROVIDER=anthropic`, the real model
 - Demo / manual runs without API keys: see [Run with mock data](#run-with-mock-data-no-api-key-needed)
+
+## CI/CD
+
+GitHub Actions (`.github/workflows/`). PR checks need no secrets and call no real external service, so they also run
+for pull requests from forks.
+
+| Workflow | When | What |
+|---|---|---|
+| `ci` | every PR to `main`, every push to `main` | **build**: `./mvnw verify` (unit + Testcontainers tests, coverage gates); test and coverage reports and the OpenAPI document as artifacts, a coverage table in the run summary. **image**: builds the container image (not pushed), starts the mock stack from it and calls the API |
+| `codeql` | PRs, pushes to `main`, weekly | GitHub CodeQL security analysis of the Java code (results under Security → Code scanning) |
+| `release` | tag `v*` | the full build again, checks that the tag matches the `pom.xml` version, then pushes the image to `ghcr.io/stoyanmihaylov99/market-lens` (`0.1.0`, `0.1`, `latest`; amd64 + arm64) |
+| `smoke` | weekly, or by hand | `-Psmoke` against the real Alpha Vantage API (and Claude, if configured) to catch vendor API drift; never blocks a merge. Repository secrets: `MARKET_DATA_API_KEY`, optional `LLM_API_KEY` |
+
+Dependabot opens weekly update PRs for Maven dependencies (Spring Boot, springdoc and Resilience4j grouped, as their
+versions go together), GitHub Actions and the Dockerfile's base images.
+
+**Releasing:** set `<version>` in `pom.xml` (e.g. `0.2.0`), merge, then tag that commit: `git tag v0.2.0 && git push
+origin v0.2.0`.
+
+## Roadmap
+
+The MVP (`v0.1.0`) is complete: analysis, fundamentals and market endpoints, MCP tools, Redis caching and resilience,
+API documentation and CI/CD. Next: watchlists with scheduled analysis, a small Angular front end, and backtesting the
+scoring rules.
 
 ## License
 

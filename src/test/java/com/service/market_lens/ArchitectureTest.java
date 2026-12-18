@@ -70,6 +70,15 @@ class ArchitectureTest {
                     "org.springframework.ai..", "com.anthropic..", "io.modelcontextprotocol..")
             .because("features call the LLM through ai.StructuredOutputClient only");
 
+    /**
+     * OpenAPI documentation is a concern of the REST edge: the records it describes stay free of documentation
+     * dependencies (api.RecordSchemaConverter reads their nullability instead).
+     */
+    @ArchTest
+    static final ArchRule openApiStaysInApi = noClasses().that().resideOutsideOfPackage(ROOT + ".api..")
+            .should().dependOnClassesThat().resideInAnyPackage("io.swagger..", "org.springdoc..")
+            .because("only the REST API is documented with OpenAPI");
+
     /** The MCP server is an edge like the REST API: nothing depends on it, so it can move to its own module (D6). */
     @ArchTest
     static final ArchRule nothingDependsOnMcp = noClasses().that().resideOutsideOfPackage(ROOT + ".mcp..")

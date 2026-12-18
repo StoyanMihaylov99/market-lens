@@ -1,0 +1,4 @@
+{
+  "summary": "Too many refresh=true requests",
+  "value": { "title": "Refresh limit reached", "status": 429, "detail": "Too many analysis refreshes. Request the analysis without refresh to get the cached one, or try again later.", "instance": "/api/v1/analysis/AAPL" }
+}

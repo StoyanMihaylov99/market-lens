@@ -1,0 +1,4 @@
+{
+  "summary": "An unexpected error; details are only in the server log",
+  "value": { "title": "Internal error", "status": 500, "detail": "An unexpected error occurred.", "instance": "/api/v1/companies/AAPL/fundamentals" }
+}

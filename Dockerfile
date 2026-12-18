@@ -1,7 +1,10 @@
 # Multi-stage build: compile with a full JDK, run on a slim JRE as a non-root user.
 
 # ---------- build stage ----------
-FROM docker.io/library/eclipse-temurin:21-jdk AS build
+# Runs on the builder's own platform even for a multi-arch image (CI release: amd64 + arm64): the jar is the same for
+# every platform, so only the runtime stage is built per architecture and Maven never runs under emulation.
+# (BUILDPLATFORM is set by BuildKit, i.e. Docker/compose, and by Podman/Buildah.)
+FROM --platform=$BUILDPLATFORM docker.io/library/eclipse-temurin:21-jdk AS build
 WORKDIR /workspace
 
 # 1) Wrapper + pom first: this layer (and the dependency download) is cached until pom.xml changes.
