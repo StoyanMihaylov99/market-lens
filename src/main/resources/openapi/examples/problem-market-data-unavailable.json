@@ -1,0 +1,4 @@
+{
+  "summary": "The provider is not responding (or its circuit breaker is open)",
+  "value": { "title": "Market data unavailable", "status": 503, "detail": "The market data provider is not responding. Try again later.", "instance": "/api/v1/companies/AAPL/fundamentals" }
+}

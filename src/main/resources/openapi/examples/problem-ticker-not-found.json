@@ -1,0 +1,4 @@
+{
+  "summary": "The provider has no data for the ticker",
+  "value": { "title": "Ticker not found", "status": 404, "detail": "No market data found for ticker 'XYZQ'.", "instance": "/api/v1/companies/XYZQ/fundamentals" }
+}

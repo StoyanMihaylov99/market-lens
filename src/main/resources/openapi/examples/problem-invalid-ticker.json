@@ -1,0 +1,4 @@
+{
+  "summary": "The ticker does not match the allowed format",
+  "value": { "title": "Bad Request", "status": 400, "detail": "Validation failure", "instance": "/api/v1/companies/AA%20PL/fundamentals" }
+}

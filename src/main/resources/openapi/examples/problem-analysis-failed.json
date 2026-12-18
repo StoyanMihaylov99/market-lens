@@ -1,0 +1,4 @@
+{
+  "summary": "The language model failed or kept returning invalid output",
+  "value": { "title": "Analysis failed", "status": 502, "detail": "The language model did not produce a valid analysis. Try again later.", "instance": "/api/v1/analysis/AAPL" }
+}
