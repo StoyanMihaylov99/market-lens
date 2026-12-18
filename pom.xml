@@ -10,7 +10,7 @@
 	</parent>
 	<groupId>com.service</groupId>
 	<artifactId>market-lens</artifactId>
-	<version>0.0.1-SNAPSHOT</version>
+	<version>0.1.0</version>
 	<name>MarketLens</name>
 	<description>AI-assisted stock analysis backend: deterministic metrics + LLM narrative</description>
 	<licenses>
@@ -26,6 +26,9 @@
 		<wiremock.version>3.13.2</wiremock.version>
 		<archunit.version>1.5.1</archunit.version>
 		<resilience4j.version>2.4.0</resilience4j.version>
+		<!-- 3.2.0 is the springdoc release built on Boot 4.1.x (3.2.1+ moves to Boot 4.2): upgrade both together -->
+		<springdoc.version>3.2.0</springdoc.version>
+		<jacoco.version>0.8.16</jacoco.version>
 	</properties>
 
 	<!-- Spring AI is not part of Boot's BOM: import its own BOM so all Spring AI modules share one version -->
@@ -99,6 +102,14 @@
 			<artifactId>spring-ai-starter-mcp-server-webmvc</artifactId>
 		</dependency>
 
+		<!-- OpenAPI (Phase 8): generates /v3/api-docs from the controllers and their annotations, serves Swagger UI at
+		     /swagger-ui.html. Annotations are used only in api/ (ArchitectureTest). -->
+		<dependency>
+			<groupId>org.springdoc</groupId>
+			<artifactId>springdoc-openapi-starter-webmvc-ui</artifactId>
+			<version>${springdoc.version}</version>
+		</dependency>
+
 		<!-- ===== Test ===== -->
 		<!-- JUnit 5, AssertJ, Mockito, Spring test support -->
 		<dependency>
@@ -146,14 +157,129 @@
 			<plugin>
 				<groupId>org.springframework.boot</groupId>
 				<artifactId>spring-boot-maven-plugin</artifactId>
+				<executions>
+					<!-- META-INF/build-info.properties: version in the OpenAPI info and in /actuator/info -->
+					<execution>
+						<goals>
+							<goal>build-info</goal>
+						</goals>
+					</execution>
+				</executions>
 			</plugin>
 			<!-- Runs *IT tests in the integration-test phase (goals preconfigured by the Boot parent).
-			     Surefire keeps its defaults (*Test, *Tests). -->
+			     Surefire keeps its defaults (*Test, *Tests). *SmokeIT call real external APIs: only in the smoke profile. -->
 			<plugin>
 				<groupId>org.apache.maven.plugins</groupId>
 				<artifactId>maven-failsafe-plugin</artifactId>
+				<configuration>
+					<excludes>
+						<exclude>**/*SmokeIT.java</exclude>
+					</excludes>
+				</configuration>
+			</plugin>
+			<!-- Coverage (Phase 8): one agent records unit and integration tests into target/jacoco.exec (prepare-agent sets
+			     argLine, which Surefire and Failsafe both use); in verify, report → target/site/jacoco and check the gates.
+			     Gates sit a little below the coverage at the time (2026-12-14: 98.5% lines / 91% branches overall, 100% / 97%
+			     in metrics + scoring), so they catch a drop without failing on every small change. -->
+			<plugin>
+				<groupId>org.jacoco</groupId>
+				<artifactId>jacoco-maven-plugin</artifactId>
+				<version>${jacoco.version}</version>
+				<executions>
+					<execution>
+						<id>prepare-agent</id>
+						<goals>
+							<goal>prepare-agent</goal>
+						</goals>
+					</execution>
+					<execution>
+						<id>report</id>
+						<phase>verify</phase>
+						<goals>
+							<goal>report</goal>
+						</goals>
+					</execution>
+					<execution>
+						<id>check</id>
+						<phase>verify</phase>
+						<goals>
+							<goal>check</goal>
+						</goals>
+						<configuration>
+							<rules>
+								<rule>
+									<element>BUNDLE</element>
+									<limits>
+										<limit>
+											<counter>LINE</counter>
+											<value>COVEREDRATIO</value>
+											<minimum>0.90</minimum>
+										</limit>
+										<limit>
+											<counter>BRANCH</counter>
+											<value>COVEREDRATIO</value>
+											<minimum>0.80</minimum>
+										</limit>
+									</limits>
+								</rule>
+								<!-- The deterministic core: every number and the score come from here -->
+								<rule>
+									<element>PACKAGE</element>
+									<includes>
+										<include>com.service.market_lens.metrics</include>
+										<include>com.service.market_lens.analysis.scoring</include>
+									</includes>
+									<limits>
+										<limit>
+											<counter>LINE</counter>
+											<value>COVEREDRATIO</value>
+											<minimum>0.95</minimum>
+										</limit>
+										<limit>
+											<counter>BRANCH</counter>
+											<value>COVEREDRATIO</value>
+											<minimum>0.90</minimum>
+										</limit>
+									</limits>
+								</rule>
+							</rules>
+						</configuration>
+					</execution>
+				</executions>
 			</plugin>
 		</plugins>
 	</build>
+
+	<profiles>
+		<!-- ./mvnw verify -Psmoke: only the *SmokeIT tests, against the real Alpha Vantage API / LLM with keys from the
+		     environment (smoke.yml). No unit tests and no coverage gate: this checks the vendors, not our code. -->
+		<profile>
+			<id>smoke</id>
+			<properties>
+				<jacoco.skip>true</jacoco.skip>
+			</properties>
+			<build>
+				<plugins>
+					<plugin>
+						<groupId>org.apache.maven.plugins</groupId>
+						<artifactId>maven-surefire-plugin</artifactId>
+						<configuration>
+							<skipTests>true</skipTests>
+						</configuration>
+					</plugin>
+					<plugin>
+						<groupId>org.apache.maven.plugins</groupId>
+						<artifactId>maven-failsafe-plugin</artifactId>
+						<configuration>
+							<excludes combine.self="override"/>
+							<includes>
+								<include>**/*SmokeIT.java</include>
+							</includes>
+						</configuration>
+					</plugin>
+				</plugins>
+			</build>
+		</profile>
+	</profiles>
 
 </project>

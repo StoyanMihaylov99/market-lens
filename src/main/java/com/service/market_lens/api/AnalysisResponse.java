@@ -11,6 +11,7 @@ import com.service.market_lens.metrics.EarningsComparison;
 import com.service.market_lens.metrics.MarketContext;
 import com.service.market_lens.metrics.Trend;
 import com.service.market_lens.metrics.VolatilityLevel;
+import io.swagger.v3.oas.annotations.media.Schema;
 import org.jspecify.annotations.Nullable;
 
 import java.math.BigDecimal;
@@ -21,39 +22,36 @@ import java.util.List;
 /**
  * Body of {@code GET /api/v1/analysis/{ticker}}. Numbers, score, confidence and market labels come from code (the same
  * values as {@code /fundamentals} and {@code /market/overview}); the text fields come from the LLM.
- *
- * @param recommendation     final recommendation: the rule-based one, or one step away from it with a reason
- * @param baseRecommendation the rule-based recommendation
- * @param deviationReason    why the two differ; {@code null} when they don't
- * @param confidence         from scoring coverage (code), not from the LLM; capped at MEDIUM without market data
- * @param score              0–100, {@code null} when no rule could run
- * @param market             computed market labels; {@code null} when no index data was available
- * @param marketContext      the LLM's sentence about the market
- * @param dataAsOf           when the market data was fetched
- * @param generatedAt        when the narrative was written
+ * Field descriptions are the {@link Schema} annotations (they appear in the OpenAPI document).
  */
 public record AnalysisResponse(
-        String ticker,
-        Recommendation recommendation,
-        Recommendation baseRecommendation,
+        @Schema(example = "AAPL") String ticker,
+        @Schema(description = "Final recommendation: the rule-based one, or one step away from it with a "
+                + "`deviationReason`") Recommendation recommendation,
+        @Schema(description = "The rule-based recommendation from the score") Recommendation baseRecommendation,
+        @Schema(description = "Why `recommendation` differs from `baseRecommendation`; null when they are the same")
         @Nullable String deviationReason,
-        Confidence confidence,
+        @Schema(description = "From the share of rules that had data (code, not the model); at most `MEDIUM` without "
+                + "market data. `LOW` always comes with `INSUFFICIENT_DATA`") Confidence confidence,
+        @Schema(description = "0–100; null when no rule had data", minimum = "0", maximum = "100")
         @Nullable Integer score,
-        BigDecimal coverage,
-        ComputedMetrics metrics,
+        @Schema(description = "Share of the scoring rules that had data, 0–1 (`0.5` = 3 of 6)") BigDecimal coverage,
+        @Schema(description = "Computed metrics, as in `/fundamentals`") ComputedMetrics metrics,
+        @Schema(description = "The two latest earnings releases compared, as in `/fundamentals`")
         EarningsComparison earnings,
-        List<RuleResult> rules,
-        @Nullable Market market,
-        List<String> bullishFactors,
-        List<String> bearishFactors,
-        List<String> risks,
-        String marketContext,
-        String summary,
-        Instant dataAsOf,
-        Instant generatedAt,
+        @Schema(description = "Every scoring rule's outcome, including skipped ones") List<RuleResult> rules,
+        @Schema(description = "Computed market labels; null when no index data was available") @Nullable Market market,
+        @Schema(description = "Written by the model") List<String> bullishFactors,
+        @Schema(description = "Written by the model") List<String> bearishFactors,
+        @Schema(description = "Written by the model") List<String> risks,
+        @Schema(description = "The model's sentence about the market") String marketContext,
+        @Schema(description = "Plain-language summary, written by the model") String summary,
+        @Schema(description = "When the company data was fetched from the provider") Instant dataAsOf,
+        @Schema(description = "When the narrative was written") Instant generatedAt,
         String disclaimer) {
 
     /** The market overview's labels without per-index details (those are on {@code /market/overview}). */
+    @Schema(name = "AnalysisMarket")
     public record Market(@Nullable Trend overallTrend, @Nullable VolatilityLevel overallVolatility, String description,
                         List<String> unavailable, @Nullable LocalDate asOf) {
     }

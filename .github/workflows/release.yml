@@ -1,0 +1,93 @@
+name: release
+
+# A version tag (v0.1.0, ...) publishes the container image to GitHub Container Registry:
+#   ghcr.io/<owner>/market-lens:<version>, :<major>.<minor> and :latest, for linux/amd64 and linux/arm64.
+on:
+  push:
+    tags: ['v*']
+
+permissions:
+  contents: read
+
+concurrency:
+  group: release-${{ github.ref }}
+  cancel-in-progress: false           # never cancel a half-pushed release
+
+jobs:
+  # The tagged commit passes the full build again (tests, coverage gates) and carries the version being released.
+  verify:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v7
+
+      - name: Set up JDK 21
+        uses: actions/setup-java@v6
+        with:
+          distribution: temurin
+          java-version: '21'
+          cache: maven
+
+      - name: Tag matches the project version
+        run: |
+          version=$(./mvnw -B -q help:evaluate -Dexpression=project.version -DforceStdout)
+          if [ "v$version" != "$GITHUB_REF_NAME" ]; then
+            echo "::error::Tag $GITHUB_REF_NAME does not match the pom.xml version $version"
+            exit 1
+          fi
+
+      - name: Build and test
+        run: ./mvnw -B verify
+
+  publish:
+    needs: verify
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    permissions:
+      contents: read
+      packages: write                 # push to ghcr.io with the workflow's own token, no stored secret
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v7
+
+      - name: Image name                # registry paths must be lowercase; the owner name isn't
+        run: echo "IMAGE=ghcr.io/${GITHUB_REPOSITORY_OWNER,,}/market-lens" >> "$GITHUB_ENV"
+
+      - name: Image tags and labels
+        id: meta
+        uses: docker/metadata-action@v6
+        with:
+          images: ${{ env.IMAGE }}
+          tags: |
+            type=semver,pattern={{version}}
+            type=semver,pattern={{major}}.{{minor}}
+          # latest: metadata-action's default for the newest semver tag
+          labels: |
+            org.opencontainers.image.title=MarketLens
+            org.opencontainers.image.description=AI-assisted stock analysis backend. Not financial advice.
+            org.opencontainers.image.licenses=MIT
+
+      - name: Set up QEMU               # arm64 runtime stage only; Maven runs natively (see Dockerfile)
+        uses: docker/setup-qemu-action@v4
+
+      - name: Set up Docker Buildx
+        uses: docker/setup-buildx-action@v4
+
+      - name: Log in to GitHub Container Registry
+        uses: docker/login-action@v4
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Build and push
+        uses: docker/build-push-action@v7
+        with:
+          context: .
+          platforms: linux/amd64,linux/arm64
+          push: true
+          tags: ${{ steps.meta.outputs.tags }}
+          labels: ${{ steps.meta.outputs.labels }}
+          cache-from: type=gha
+          cache-to: type=gha,mode=max

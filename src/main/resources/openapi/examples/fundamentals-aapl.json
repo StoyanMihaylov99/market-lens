@@ -1,0 +1,120 @@
+{
+  "summary": "AAPL from the recorded data (mock mode)",
+  "value": {
+    "ticker": "AAPL",
+    "metrics": {
+      "ticker": "AAPL",
+      "reportingCurrency": "USD",
+      "latestPeriodEnd": "2026-09-30",
+      "price": 349.2100,
+      "marketCap": 5109053348780.0000,
+      "revenueLatestQuarter": 114477000000,
+      "revenueTtm": 478834000000,
+      "netIncomeLatestQuarter": 30711000000,
+      "netIncomeTtm": 132175000000,
+      "epsTtm": 9.0343,
+      "netMargin": 0.2760,
+      "ebitdaTtm": 171486000000,
+      "priceToEarnings": 38.6537,
+      "priceToSales": 10.6698,
+      "priceToBook": 45.5787,
+      "enterpriseValue": 5152859348780.0000,
+      "evToEbitda": 30.0483,
+      "totalDebt": 80111000000,
+      "netDebt": 43806000000,
+      "debtToEquity": 0.7147,
+      "freeCashFlowTtm": 136056000000,
+      "freeCashFlowMargin": 0.2841,
+      "freeCashFlowYield": 0.0266,
+      "revenueGrowthQoQ": 0.0462,
+      "revenueGrowthYoY": 0.1172,
+      "epsSurprise": 0.0354
+    },
+    "earnings": {
+      "latest": {
+        "ticker": "AAPL",
+        "reportDate": "2026-11-02",
+        "periodEnd": "2026-09-30",
+        "fiscalYear": 2026,
+        "period": "Q4",
+        "epsActual": 2.05,
+        "epsEstimate": 1.98,
+        "revenueActual": 114477000000,
+        "revenueEstimate": null,
+        "netIncome": 30711000000
+      },
+      "previous": {
+        "ticker": "AAPL",
+        "reportDate": "2026-07-30",
+        "periodEnd": "2026-06-30",
+        "fiscalYear": 2026,
+        "period": "Q3",
+        "epsActual": 2.02,
+        "epsEstimate": 1.88,
+        "revenueActual": 109417000000,
+        "revenueEstimate": null,
+        "netIncome": 29789000000
+      },
+      "revenueGrowthQoQ": 0.0462,
+      "epsGrowthQoQ": 0.0149,
+      "netIncomeGrowthQoQ": 0.0310,
+      "epsSurprise": 0.0354,
+      "revenueSurprise": null,
+      "epsOutcome": "BEAT",
+      "revenueOutcome": "UNKNOWN",
+      "notableChanges": []
+    },
+    "score": {
+      "value": 63,
+      "recommendation": "HOLD",
+      "confidence": "HIGH",
+      "coverage": 1.0000
+    },
+    "rules": [
+      {
+        "rule": "valuation",
+        "applied": true,
+        "points": 0,
+        "maxPoints": 10,
+        "rationale": "P/E 38.6537 is above 35"
+      },
+      {
+        "rule": "leverage",
+        "applied": true,
+        "points": 7,
+        "maxPoints": 10,
+        "rationale": "Debt-to-equity 0.7147 is at or below 1"
+      },
+      {
+        "rule": "cash-flow",
+        "applied": true,
+        "points": 4,
+        "maxPoints": 10,
+        "rationale": "FCF yield 2.66% is positive but below 3.00%"
+      },
+      {
+        "rule": "profitability",
+        "applied": true,
+        "points": 10,
+        "maxPoints": 10,
+        "rationale": "Net margin 27.60% is at or above 20.00%"
+      },
+      {
+        "rule": "growth",
+        "applied": true,
+        "points": 10,
+        "maxPoints": 10,
+        "rationale": "Revenue growth YoY 11.72% is at or above 10.00%"
+      },
+      {
+        "rule": "eps-surprise",
+        "applied": true,
+        "points": 7,
+        "maxPoints": 10,
+        "rationale": "EPS surprise 3.54% is a beat (above 2.00%)"
+      }
+    ],
+    "dataAsOf": "2026-11-20T12:00:00Z",
+    "disclaimer": "For information only. Computed from third-party data that may be incomplete or delayed. Not financial advice."
+  }
+}

@@ -1,0 +1,50 @@
+# Weekly update PRs for Maven dependencies, GitHub Actions and the Dockerfile's base images.
+# Related libraries are grouped so one PR moves them together; CI (ci.yml) checks every PR.
+version: 2
+updates:
+  - package-ecosystem: maven
+    directory: /
+    schedule:
+      interval: weekly
+      day: monday
+    open-pull-requests-limit: 5
+    groups:
+      # Boot and the libraries built against it: springdoc and Resilience4j releases follow Boot minors
+      # (pom.xml: springdoc 3.2.0 = Boot 4.1), so they are upgraded together.
+      spring-boot:
+        patterns:
+          - org.springframework.boot:*
+          - org.springdoc:*
+          - io.github.resilience4j:*
+      spring-ai:
+        patterns:
+          - org.springframework.ai:*
+      test-and-build:
+        patterns:
+          - org.wiremock:*
+          - com.tngtech.archunit:*
+          - org.jacoco:*
+    commit-message:
+      prefix: chore(build)
+
+  - package-ecosystem: github-actions
+    directory: /
+    schedule:
+      interval: weekly
+      day: monday
+    groups:
+      actions:
+        patterns: ['*']
+    commit-message:
+      prefix: chore(ci)
+
+  - package-ecosystem: docker
+    directory: /
+    schedule:
+      interval: weekly
+      day: monday
+    ignore:
+      - dependency-name: "*eclipse-temurin"   # the Dockerfile names it docker.io/library/eclipse-temurin
+        update-types: ["version-update:semver-major"]   # Java 21 is the project baseline; a new JDK is a decision
+    commit-message:
+      prefix: chore(docker)
