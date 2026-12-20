@@ -1,0 +1,13 @@
+{
+  "summary": "A watchlist with three tickers",
+  "value": {
+    "id": "0b6f8a52-3c1e-4a8e-9d55-5a4f1c2e7b90",
+    "name": "Tech",
+    "createdAt": "2026-11-20T12:00:00Z",
+    "tickers": [
+      { "ticker": "AAPL", "addedAt": "2026-11-20T12:00:05Z" },
+      { "ticker": "MSFT", "addedAt": "2026-11-20T12:00:09Z" },
+      { "ticker": "PLUG", "addedAt": "2026-11-20T12:00:12Z" }
+    ]
+  }
+}

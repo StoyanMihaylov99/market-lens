@@ -14,6 +14,7 @@ import org.springframework.boot.webmvc.test.autoconfigure.AutoConfigureMockMvc;
 import org.springframework.context.annotation.Import;
 import org.springframework.test.context.bean.override.mockito.MockitoBean;
 import org.springframework.test.web.servlet.assertj.MockMvcTester;
+import org.testcontainers.junit.jupiter.Testcontainers;
 
 import java.time.Duration;
 
@@ -27,16 +28,17 @@ import static org.mockito.Mockito.when;
 
 /**
  * Redis is down (nothing listens on the configured port): requests still succeed, just uncached. The cache error
- * handler logs and lets the method run. No Docker needed, so this runs in {@code ./mvnw test}.
+ * handler logs and lets the method run. (Docker is still needed, for the database: {@link TestDatabase}.)
  */
 @SpringBootTest(properties = {
         "marketlens.market-data.provider=stub",
         "marketlens.market-context.indices[0].symbol=SPY",
         "marketlens.market-context.indices[0].name=S&P 500 (SPY)",
         "spring.data.redis.port=1"})   // nothing listens there: connection refused at once
+@Testcontainers(disabledWithoutDocker = true)
 @AutoConfigureMockMvc
-@Import(StubMarketData.class)
-class RedisDownTest {
+@Import({StubMarketData.class, TestDatabase.class})
+class RedisDownIT {
 
     @Autowired
     MockMvcTester mvc;

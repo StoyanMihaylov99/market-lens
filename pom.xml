@@ -96,7 +96,7 @@
 
 		<!-- MCP server (Phase 6): exposes the @Tool methods in mcp/ to external MCP clients over Streamable HTTP
 		     on the existing Tomcat (WebMVC transport). Version from the Spring AI BOM. Brings the MCP Java SDK, whose
-		     client McpServerTest uses to connect like an external client. -->
+		     client McpServerIT uses to connect like an external client. -->
 		<dependency>
 			<groupId>org.springframework.ai</groupId>
 			<artifactId>spring-ai-starter-mcp-server-webmvc</artifactId>
@@ -108,6 +108,26 @@
 			<groupId>org.springdoc</groupId>
 			<artifactId>springdoc-openapi-starter-webmvc-ui</artifactId>
 			<version>${springdoc.version}</version>
+		</dependency>
+
+		<!-- Persistence (Phase 9): watchlists and the analysis history in PostgreSQL. Spring Data JPA (Hibernate) for
+		     the repositories, Flyway for the schema (src/main/resources/db/migration); Hibernate only validates it. -->
+		<dependency>
+			<groupId>org.springframework.boot</groupId>
+			<artifactId>spring-boot-starter-data-jpa</artifactId>
+		</dependency>
+		<dependency>
+			<groupId>org.springframework.boot</groupId>
+			<artifactId>spring-boot-starter-flyway</artifactId>
+		</dependency>
+		<dependency>
+			<groupId>org.flywaydb</groupId>
+			<artifactId>flyway-database-postgresql</artifactId>
+		</dependency>
+		<dependency>
+			<groupId>org.postgresql</groupId>
+			<artifactId>postgresql</artifactId>
+			<scope>runtime</scope>
 		</dependency>
 
 		<!-- ===== Test ===== -->
@@ -132,6 +152,17 @@
 		<dependency>
 			<groupId>org.testcontainers</groupId>
 			<artifactId>testcontainers-junit-jupiter</artifactId>
+			<scope>test</scope>
+		</dependency>
+		<!-- @DataJpaTest repository slices (separate module since Boot 4) against a PostgreSQL container -->
+		<dependency>
+			<groupId>org.springframework.boot</groupId>
+			<artifactId>spring-boot-starter-data-jpa-test</artifactId>
+			<scope>test</scope>
+		</dependency>
+		<dependency>
+			<groupId>org.testcontainers</groupId>
+			<artifactId>testcontainers-postgresql</artifactId>
 			<scope>test</scope>
 		</dependency>
 		<!-- WireMock: in-process fake HTTP server for provider tests.

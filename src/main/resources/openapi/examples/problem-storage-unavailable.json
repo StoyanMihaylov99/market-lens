@@ -1,0 +1,4 @@
+{
+  "summary": "The database is not responding",
+  "value": { "title": "Storage unavailable", "status": 503, "detail": "The database is not responding. Try again later.", "instance": "/api/v1/watchlists" }
+}

@@ -1,6 +1,7 @@
 package com.service.market_lens.ai;
 
 import com.anthropic.models.messages.OutputConfig;
+import com.service.market_lens.TestDatabase;
 import org.junit.jupiter.api.Nested;
 import org.junit.jupiter.api.Test;
 import org.springframework.ai.anthropic.AnthropicChatOptions;
@@ -9,14 +10,18 @@ import org.springframework.ai.model.tool.StructuredOutputChatOptions;
 import org.springframework.ai.ollama.api.OllamaChatOptions;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.context.SpringBootTest;
+import org.springframework.context.annotation.Import;
+import org.testcontainers.junit.jupiter.Testcontainers;
 
 import static org.assertj.core.api.Assertions.assertThat;
 
 /** Provider selection and provider-specific defaults, on the real Spring AI auto-configuration. No network. */
-class AiConfigurationTest {
+class AiConfigurationIT {
 
     @Nested
     @SpringBootTest(properties = {"spring.ai.model.chat=anthropic", "spring.ai.anthropic.api-key=test-key"})
+    @Import(TestDatabase.class)
+    @Testcontainers(disabledWithoutDocker = true)
     class Anthropic {
 
         @Autowired
@@ -48,6 +53,8 @@ class AiConfigurationTest {
 
     @Nested
     @SpringBootTest // default provider: ollama
+    @Import(TestDatabase.class)
+    @Testcontainers(disabledWithoutDocker = true)
     class Ollama {
 
         @Autowired

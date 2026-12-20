@@ -34,7 +34,10 @@ class OpenApiExamplesTest {
     private static final Map<String, Class<?>> RESPONSE_EXAMPLES = Map.of(
             "analysis-aapl", AnalysisResponse.class,
             "fundamentals-aapl", FundamentalsResponse.class,
-            "market-overview", MarketOverviewResponse.class);
+            "market-overview", MarketOverviewResponse.class,
+            "analysis-history-aapl", AnalysisHistoryResponse.class,
+            "watchlist-tech", WatchlistResponse.class,
+            "watchlists", WatchlistResponse[].class);
 
     static Stream<Arguments> responseExamples() {
         return RESPONSE_EXAMPLES.entrySet().stream().map(e -> Arguments.of(e.getKey(), e.getValue()));

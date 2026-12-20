@@ -22,7 +22,11 @@ import java.util.function.Function;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
+import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.never;
+import static org.mockito.Mockito.times;
+import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
 /** Orchestration: data services mocked, real prompt builder and guard, a fake LLM that records what it was given. */
@@ -33,10 +37,12 @@ class AnalysisServiceTest {
     private final FundamentalsService fundamentals = mock(FundamentalsService.class);
     private final MarketContextService market = mock(MarketContextService.class);
     private final FakeLlm llm = new FakeLlm();
+    private final AnalysisHistory history = mock(AnalysisHistory.class);
     private final AnalysisService service = new AnalysisService(fundamentals, market, llm,
             new ByteArrayResource("system prompt".getBytes(StandardCharsets.UTF_8)), Clock.fixed(NOW, ZoneOffset.UTC),
             RateLimiterRegistry.of(RateLimiterConfig.custom()
-                    .limitForPeriod(1).limitRefreshPeriod(Duration.ofHours(1)).timeoutDuration(Duration.ZERO).build()));
+                    .limitForPeriod(1).limitRefreshPeriod(Duration.ofHours(1)).timeoutDuration(Duration.ZERO).build()),
+            history);
 
     /** Returns the scripted narratives in order, applying the caller's rules like the real client does. */
     static final class FakeLlm implements StructuredOutputClient {
@@ -176,5 +182,41 @@ class AnalysisServiceTest {
         when(market.overview()).thenReturn(AnalysisTestData.market());
 
         assertThatThrownBy(() -> service.analyze("AAPL")).isInstanceOf(LlmException.class);
+        verify(history, never()).record(any(), any());
+    }
+
+    @Test
+    void everyGeneratedAnalysisIsRecordedWithItsTrigger() {
+        when(fundamentals.analyze("AAPL")).thenReturn(AnalysisTestData.apple());
+        when(market.overview()).thenReturn(AnalysisTestData.completeMarket());
+        llm.answers.add(AnalysisTestData.narrative(Recommendation.HOLD, ""));
+
+        Analysis onDemand = service.analyze("AAPL");
+        service.refresh("AAPL");
+        Analysis scheduled = service.analyzeScheduled("AAPL");
+
+        // same data, same fixed clock: the three analyses are equal records, so count by trigger
+        verify(history, times(2)).record(onDemand, AnalysisTrigger.ON_DEMAND);
+        verify(history).record(scheduled, AnalysisTrigger.SCHEDULED);
+    }
+
+    @Test
+    void scheduledAnalysisIsNotRateLimited() {
+        when(fundamentals.analyze("AAPL")).thenReturn(AnalysisTestData.apple());
+        when(market.overview()).thenReturn(AnalysisTestData.completeMarket());
+        llm.answers.add(AnalysisTestData.narrative(Recommendation.HOLD, ""));
+        service.refresh("AAPL"); // the one permit of this test's limiter
+
+        assertThat(service.analyzeScheduled("AAPL")).isNotNull();
+        assertThat(service.analyzeScheduled("AAPL")).isNotNull();
+    }
+
+    @Test
+    void failedAnalysisIsNotRecorded() {
+        when(fundamentals.analyze("NOPE")).thenThrow(new TickerNotFoundException("NOPE"));
+        when(market.overview()).thenReturn(AnalysisTestData.market());
+
+        assertThatThrownBy(() -> service.analyzeScheduled("NOPE")).isInstanceOf(TickerNotFoundException.class);
+        verify(history, never()).record(any(), any());
     }
 }

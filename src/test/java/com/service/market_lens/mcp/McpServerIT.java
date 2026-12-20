@@ -1,6 +1,7 @@
 package com.service.market_lens.mcp;
 
 import com.service.market_lens.StubMarketData;
+import com.service.market_lens.TestDatabase;
 import com.service.market_lens.marketdata.MarketDataProvider;
 import com.service.market_lens.marketdata.TickerNotFoundException;
 import com.service.market_lens.marketdata.VendorAdapter;
@@ -15,6 +16,7 @@ import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.boot.test.web.server.LocalServerPort;
 import org.springframework.context.annotation.Import;
+import org.testcontainers.junit.jupiter.Testcontainers;
 import tools.jackson.databind.JsonNode;
 import tools.jackson.databind.json.JsonMapper;
 
@@ -30,16 +32,17 @@ import static org.mockito.Mockito.when;
 
 /**
  * The exit criterion as a test: an MCP client (the SDK's, over Streamable HTTP) connects to the running app, lists the
- * tools and calls each one. Market data comes from the recorded fixtures (no network, no Docker); no cache, so every
- * call reaches the services.
+ * tools and calls each one. Market data comes from the recorded fixtures (no network; Docker only for the database);
+ * no cache, so every call reaches the services.
  */
 @SpringBootTest(webEnvironment = SpringBootTest.WebEnvironment.RANDOM_PORT, properties = {
         "marketlens.market-data.provider=stub",
         "marketlens.market-context.indices[0].symbol=SPY",
         "marketlens.market-context.indices[0].name=S&P 500 (SPY)",
         "spring.cache.type=none"})
-@Import(StubMarketData.class)
-class McpServerTest {
+@Testcontainers(disabledWithoutDocker = true)
+@Import({StubMarketData.class, TestDatabase.class})
+class McpServerIT {
 
     private static final JsonMapper JSON = JsonMapper.builder().build();
 
