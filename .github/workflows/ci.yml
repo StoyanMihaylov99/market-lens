@@ -73,8 +73,8 @@ jobs:
           if-no-files-found: ignore
           retention-days: 30
 
-  # The container image builds and the app starts in it: the mock stack (app + Redis + WireMock replaying recorded
-  # Alpha Vantage data) must come up healthy and answer. The image is not pushed (release.yml does that for tags).
+  # The container image builds and the app starts in it: the mock stack (app + Redis + PostgreSQL + WireMock replaying
+  # recorded Alpha Vantage data) must come up healthy and answer. The image is not pushed (release.yml does that for tags).
   image:
     runs-on: ubuntu-latest
     timeout-minutes: 20
@@ -108,6 +108,12 @@ jobs:
           curl -fsS http://localhost:8080/api/v1/market/overview | jq -e '.indices | length > 0'
           curl -fsS http://localhost:8080/v3/api-docs | jq -e '.info.title == "MarketLens API"'
           test "$(curl -s -o /dev/null -w '%{http_code}' http://localhost:8080/api/v1/companies/XYZQ/fundamentals)" = 404
+          # PostgreSQL (Flyway-migrated at startup): create a watchlist, add a ticker, read it back and the history
+          id=$(curl -fsS -X POST -H 'Content-Type: application/json' -d '{"name":"CI"}' \
+            http://localhost:8080/api/v1/watchlists | jq -er '.id')
+          curl -fsS -X PUT "http://localhost:8080/api/v1/watchlists/$id/tickers/aapl" | jq -e '.tickers[0].ticker == "AAPL"'
+          curl -fsS http://localhost:8080/api/v1/watchlists | jq -e 'length == 1'
+          curl -fsS http://localhost:8080/api/v1/analysis/AAPL/history | jq -e '.entries | type == "array"'
 
       - name: App logs
         if: failure()

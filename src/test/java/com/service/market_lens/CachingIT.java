@@ -1,5 +1,6 @@
 package com.service.market_lens;
 
+
 import com.service.market_lens.ai.StructuredOutputClient;
 import com.service.market_lens.analysis.AnalysisNarrative;
 import com.service.market_lens.analysis.AnalysisTestData;
@@ -44,7 +45,7 @@ import static org.mockito.Mockito.when;
         "marketlens.market-context.indices[0].name=S&P 500 (SPY)",
         "marketlens.cache.ttl.analysis=7m"})
 @AutoConfigureMockMvc
-@Import(StubMarketData.class)
+@Import({StubMarketData.class, TestDatabase.class})
 @Testcontainers(disabledWithoutDocker = true)
 class CachingIT {
 

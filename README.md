@@ -5,7 +5,9 @@
 
 AI-assisted stock analysis backend. Give it a ticker; it pulls fundamentals, the two most recent earnings reports and the broader market context, then returns a structured **BUY / HOLD / SELL** view with the reasoning behind it.
 
-> ⚠️ **Disclaimer:** MarketLens is a portfolio/educational project. Output is **not financial advice**. LLMs can be wrong; never trade on this alone.
+> ⚠️ **Disclaimer:** MarketLens is a personal portfolio/educational project, not a commercial product or service, and is
+> not affiliated with any market-data or AI provider. Output is **not financial advice**. LLMs can be wrong; never trade
+> on this alone.
 
 ---
 
@@ -45,6 +47,8 @@ For a given ticker (e.g. `AAPL`), MarketLens:
    - bullish and bearish factors
    - key risks
    - a plain-language summary
+5. **Tracks watchlists:** analyses the watched tickers on a schedule and keeps every analysis, so recommendations can
+   be followed over time
 
 ## How it works
 
@@ -53,6 +57,8 @@ flowchart LR
     Client[Client / curl / UI] -->|GET /api/v1/analysis/AAPL| API[Spring Boot REST API]
     API --> Orchestrator[Analysis Service]
     Orchestrator --> Cache[(Redis cache)]
+    Orchestrator --> History[(PostgreSQL<br/>watchlists, history)]
+    Schedule[Watchlist schedule] -->|cron| Orchestrator
     Orchestrator --> Provider[Market data provider]
     Provider --> Ext[(External market data APIs)]
     McpClient[MCP client / AI agent] -->|POST /mcp| MCP[MCP tools]
@@ -75,7 +81,10 @@ flowchart LR
 3. On a miss, the market-data provider fetches fundamentals, the last two earnings reports and index data (in parallel).
 4. The metrics engine calculates ratios and a rule-based score.
 5. The prompt is assembled from the computed data and sent through Spring AI.
-6. The model's response is mapped to a typed Java record (structured output), validated, cached and returned.
+6. The model's response is mapped to a typed Java record (structured output), validated, cached, recorded in the
+   analysis history and returned.
+
+The watchlist schedule runs the same steps for every watched ticker (weekdays after the US market close by default).
 
 ## Tech stack
 
@@ -86,6 +95,7 @@ flowchart LR
 | AI | Spring AI (`ChatClient`, structured output, tool calling) |
 | Tooling protocol | Model Context Protocol (MCP) via Spring AI MCP |
 | Cache | Redis |
+| Database | PostgreSQL (Spring Data JPA, Flyway migrations) |
 | Resilience | Resilience4j (retry, circuit breaker, rate limiter) |
 | API docs | springdoc-openapi (Swagger UI) |
 | Build | Maven |
@@ -146,13 +156,14 @@ docker pull ghcr.io/stoyanmihaylov99/market-lens:0.1.0
 docker run --rm -p 8080:8080 --env-file .env ghcr.io/stoyanmihaylov99/market-lens:0.1.0
 ```
 
-Without a Redis next to it the app runs uncached (see [Caching](#caching-and-resilience)); for the full stack use
-`docker compose up` from a checkout, or point `REDIS_HOST` at a Redis of your own.
+The image needs a PostgreSQL for watchlists and the analysis history (`DB_HOST`, `DB_PORT`, `DB_NAME`,
+`DB_USERNAME`, `DB_PASSWORD`; the schema is created at startup). Without a Redis next to it the app runs uncached (see
+[Caching](#caching-and-resilience)). For the full stack use `docker compose up` from a checkout.
 
 ### Run locally (without containers for the app)
 
 ```bash
-docker compose up -d redis
+docker compose up -d redis postgres
 ./mvnw spring-boot:run
 ```
 
@@ -209,6 +220,11 @@ curl http://localhost:8080/api/v1/analysis/AAPL
 | `REDIS_HOST` / `REDIS_PORT` | Redis connection | `redis` / `6379` |
 | `CACHE_TTL_MINUTES` | Cache lifetime for analysis results (provider data has its own TTLs, see below) | `60` |
 | `MCP_SERVER_ENABLED` | Serve the MCP tools at `/mcp` (see [MCP tools](#mcp-tools)) | `true` |
+| `DB_HOST` / `DB_PORT` | PostgreSQL connection (compose sets the container values) | `postgres` / `5432` |
+| `DB_NAME` / `DB_USERNAME` / `DB_PASSWORD` | Database and credentials; default `marketlens` for all three, change the password outside your machine | `marketlens` |
+| `WATCHLIST_SCHEDULE_ENABLED` | Analyse the watched tickers on a schedule (see [Watchlists](#watchlists-and-history)) | `true` |
+| `WATCHLIST_SCHEDULE_CRON` | When: Spring cron with seconds | `0 30 17 * * MON-FRI` |
+| `WATCHLIST_SCHEDULE_ZONE` | Time zone of the cron expression | `America/New_York` |
 
 Scoring thresholds and rule weights are not secrets and have no env vars; they live under `marketlens.scoring` in
 `src/main/resources/scoring.yaml`, imported by `application.yaml` (fractions as decimals: `0.05` = 5%). Any Spring property can still be overridden from the
@@ -228,7 +244,8 @@ Redis caches the provider data and the finished analysis, per ticker (`marketlen
 
 Only successful results are cached: errors never, and an analysis made without its earnings or with a missing index
 not either, so the next request tries again. If Redis is down, every request still works, just uncached (a WARN per
-cache miss in the log).
+cache miss in the log). If PostgreSQL is down, analyses still work but are not recorded in the history (a WARN each),
+and the watchlist and history endpoints answer `503`.
 
 Calls to Alpha Vantage are retried on 5xx, timeouts and connection failures (3 attempts, 2 s / 4 s backoff), never
 on rate limits or unknown tickers. After repeated failures a circuit breaker opens for 60 s, and requests fail at once
@@ -302,9 +319,13 @@ beyond that it answers `429` with `Retry-After`, and the cached analysis is stil
 |---|---|---|
 | `GET` | `/api/v1/market/overview` | Index trend and volatility labels, no LLM (see below) |
 | `GET` | `/api/v1/companies/{ticker}/fundamentals` | Computed metrics + rule-based score, no LLM (see below) |
+| `GET` | `/api/v1/analysis/{ticker}/history` | Stored analyses of the ticker, newest first, see [Watchlists](#watchlists-and-history) |
+| `POST`, `GET` | `/api/v1/watchlists` | Create a watchlist / list all |
+| `GET`, `DELETE` | `/api/v1/watchlists/{id}` | One watchlist / delete it |
+| `PUT`, `DELETE` | `/api/v1/watchlists/{id}/tickers/{ticker}` | Add / remove a ticker |
 | `POST` | `/mcp` | MCP endpoint (Streamable HTTP) for MCP clients, see [MCP tools](#mcp-tools) |
 | `GET` | `/swagger-ui.html`, `/v3/api-docs` | API documentation, see [above](#api-documentation-openapi) |
-| `GET` | `/actuator/health` | Health check (Redis and circuit breakers included) |
+| `GET` | `/actuator/health` | Health check (Redis, PostgreSQL and circuit breakers included) |
 | `GET` | `/actuator/circuitbreakers`, `/actuator/retries`, `/actuator/metrics` | Resilience and cache state |
 
 ### `GET /api/v1/companies/{ticker}/fundamentals`
@@ -375,6 +396,56 @@ available does the call fail with `503`.
 }
 ```
 
+### Watchlists and history
+
+A watchlist is a named list of tickers. On a schedule (`WATCHLIST_SCHEDULE_CRON`, default weekdays 17:30 New York
+time, 90 minutes after the US market close) the app writes a new analysis of every watched ticker and stores it, as it
+stores every analysis it generates on request. The history endpoint lists them, so you can see how a recommendation
+changed over time.
+
+```bash
+# create a list, add tickers (PUT is idempotent: adding a ticker twice changes nothing)
+id=$(curl -s -X POST localhost:8080/api/v1/watchlists -H 'Content-Type: application/json' \
+  -d '{"name": "Tech"}' | jq -r .id)
+curl -s -X PUT localhost:8080/api/v1/watchlists/$id/tickers/AAPL
+curl -s -X PUT localhost:8080/api/v1/watchlists/$id/tickers/PLUG
+
+# after a scheduled run (or a request): the stored analyses, newest first
+curl -s 'localhost:8080/api/v1/analysis/AAPL/history?limit=10'
+```
+
+```json
+{
+  "ticker": "AAPL",
+  "entries": [
+    {
+      "generatedAt": "2026-11-23T22:31:12Z",
+      "trigger": "SCHEDULED",
+      "recommendation": "HOLD",
+      "baseRecommendation": "HOLD",
+      "confidence": "HIGH",
+      "score": 63,
+      "coverage": 1.0000,
+      "price": 349.2100,
+      "complete": true,
+      "summary": "Apple remains highly profitable and growing after its EPS beat, …",
+      "dataAsOf": "2026-11-23T22:30:41Z"
+    }
+  ],
+  "disclaimer": "For information only. … Not financial advice."
+}
+```
+
+- `trigger` is `SCHEDULED` or `ON_DEMAND` (a request that was not served from the cache, including `refresh=true`).
+  Cached answers are not new analyses and are not stored again. A changed recommendation is logged at INFO.
+- The scheduled run goes through the tickers one at a time. A ticker that fails (unknown, provider down, the model
+  failing) is logged and skipped; the provider's rate limit stops the run, since every further ticker would fail too.
+- Mind the quota: an uncached ticker costs 7 Alpha Vantage requests (plus 6 for the indices, shared), so the free tier
+  (25 a day) covers about two watched tickers. A watchlist holds at most 25 (`marketlens.watchlist.max-tickers`).
+- Tickers are not checked against the provider when added (that would cost requests); an unknown one shows up as a
+  failed ticker in the scheduled run's log.
+- Deleting a watchlist, or removing a ticker, keeps the history.
+
 ## MCP tools
 
 The same deterministic data is available as [Model Context Protocol](https://modelcontextprotocol.io) tools, so an
@@ -426,18 +497,20 @@ Good to know:
 market-lens/
 ├── src/main/java/com/service/market_lens/
 │   ├── api/            # REST controllers, DTOs, exception handling
-│   ├── analysis/       # Orchestration, scoring, prompt building
+│   ├── analysis/       # Orchestration, scoring, prompt building, analysis history
+│   ├── watchlist/      # Watchlists and the scheduled analysis
 │   ├── marketdata/     # Provider interface + implementations
 │   ├── mcp/            # MCP server: tools over the deterministic services
 │   ├── ai/             # Spring AI configuration, structured output models
 │   ├── cache/          # Redis configuration
 │   └── config/         # Properties, resilience config
 ├── src/main/resources/openapi/examples/   # response examples in the OpenAPI document
+├── src/main/resources/db/migration/       # database schema (Flyway)
 ├── src/test/
 ├── wiremock/mappings/  # mock mode: Alpha Vantage stubs over the recorded fixtures
 ├── .github/            # CI workflows, Dependabot
 ├── Dockerfile
-├── compose.yaml        # app + Redis (compose.mock.yaml adds WireMock)
+├── compose.yaml        # app + Redis + PostgreSQL (compose.mock.yaml adds WireMock)
 ├── .env.example
 └── README.md
 ```
@@ -449,21 +522,25 @@ market-lens/
 - **Provider abstraction.** `MarketDataProvider` interface keeps vendors replaceable.
 - **MCP for tools.** The deterministic market data is exposed as MCP tools so other MCP clients and agents can reuse it. The analysis LLM doesn't call them: everything it needs is computed before the call and is already in the prompt.
 - **Cache first.** Fundamentals change quarterly, so aggressive caching is both cheaper and kinder to free-tier limits.
+- **History in PostgreSQL, the cache in Redis.** The analysis history must outlive cache expiry and restarts, and later backtesting queries it; the schema is versioned with Flyway.
 - **Multi-stage Docker build, non-root user.** Small image, no secrets baked in, OCI-compatible for Podman rootless.
 - **Honest output.** Every response carries a disclaimer, a confidence level and the data timestamp.
 
 ## Testing
 
 ```bash
-./mvnw test      # unit tests
-./mvnw verify    # + integration tests (Testcontainers needs Docker/Podman socket)
+./mvnw test      # unit tests, no Docker
+./mvnw verify    # + integration tests (*IT: Testcontainers, needs a Docker/Podman socket)
 ```
 
 - Metrics engine and scoring: pure unit tests, plus golden tests on recorded `AAPL`/`PLUG` data
 - Package boundaries: ArchUnit (`ArchitectureTest`)
 - Provider clients: in-process WireMock (runs inside the test JVM, no Docker), no real API calls in CI
 - LLM layer: mocked `ChatClient`; prompt and output-mapping tests
-- Redis: Testcontainers (`*IT`, needs a Docker/Podman socket)
+- Redis and PostgreSQL: Testcontainers. Every test that starts the whole application is an `*IT`, because the
+  application needs its database; repositories and the Flyway schema are tested on a real PostgreSQL too
+- Watchlists: the scheduled run as a test (a list of three tickers analysed twice, then the history endpoint), plus
+  the scheduler alone with the analysis mocked and a fixed clock
 - MCP: tool unit tests, plus an MCP client that connects to the running app, lists the tools and calls each one
 - API documentation: the generated OpenAPI document (endpoints, error responses, nullability), and its examples
   checked against the response records and the exception handler
@@ -480,7 +557,7 @@ for pull requests from forks.
 
 | Workflow | When | What |
 |---|---|---|
-| `ci` | every PR to `main`, every push to `main` | **build**: `./mvnw verify` (unit + Testcontainers tests, coverage gates); test and coverage reports and the OpenAPI document as artifacts, a coverage table in the run summary. **image**: builds the container image (not pushed), starts the mock stack from it and calls the API |
+| `ci` | every PR to `main`, every push to `main` | **build**: `./mvnw verify` (unit + Testcontainers tests, coverage gates); test and coverage reports and the OpenAPI document as artifacts, a coverage table in the run summary. **image**: builds the container image (not pushed), starts the mock stack from it (with Redis and PostgreSQL) and calls the API, watchlists included |
 | `codeql` | PRs, pushes to `main`, weekly | GitHub CodeQL security analysis of the Java code (results under Security → Code scanning) |
 | `release` | tag `v*` | the full build again, checks that the tag matches the `pom.xml` version, then pushes the image to `ghcr.io/stoyanmihaylov99/market-lens` (`0.1.0`, `0.1`, `latest`; amd64 + arm64) |
 | `smoke` | weekly, or by hand | `-Psmoke` against the real Alpha Vantage API (and Claude, if configured) to catch vendor API drift; never blocks a merge. Repository secrets: `MARKET_DATA_API_KEY`, optional `LLM_API_KEY` |
@@ -494,8 +571,8 @@ origin v0.2.0`.
 ## Roadmap
 
 The MVP (`v0.1.0`) is complete: analysis, fundamentals and market endpoints, MCP tools, Redis caching and resilience,
-API documentation and CI/CD. Next: watchlists with scheduled analysis, a small Angular front end, and backtesting the
-scoring rules.
+API documentation and CI/CD. Since then: watchlists with scheduled analysis and an analysis history. Next: a small
+Angular front end, and backtesting the scoring rules.
 
 ## License
 

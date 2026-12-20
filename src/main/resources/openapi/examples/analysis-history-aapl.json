@@ -1,0 +1,35 @@
+{
+  "summary": "AAPL: a scheduled analysis after an on-demand one (numbers from the recorded data, illustrative narrative)",
+  "value": {
+    "ticker": "AAPL",
+    "entries": [
+      {
+        "generatedAt": "2026-11-23T22:31:12Z",
+        "trigger": "SCHEDULED",
+        "recommendation": "HOLD",
+        "baseRecommendation": "HOLD",
+        "confidence": "HIGH",
+        "score": 63,
+        "coverage": 1.0000,
+        "price": 349.2100,
+        "complete": true,
+        "summary": "Apple remains highly profitable and growing after its EPS beat, but the valuation is still stretched. The rule-based score of 63 supports a HOLD.",
+        "dataAsOf": "2026-11-23T22:30:41Z"
+      },
+      {
+        "generatedAt": "2026-11-20T12:01:30Z",
+        "trigger": "ON_DEMAND",
+        "recommendation": "HOLD",
+        "baseRecommendation": "HOLD",
+        "confidence": "HIGH",
+        "score": 63,
+        "coverage": 1.0000,
+        "price": 349.2100,
+        "complete": true,
+        "summary": "Apple is highly profitable and growing, and it beat the EPS estimate, but its valuation is stretched. The rule-based score of 63 supports a HOLD.",
+        "dataAsOf": "2026-11-20T12:00:00Z"
+      }
+    ],
+    "disclaimer": "For information only. Computed from third-party data that may be incomplete or delayed. Not financial advice."
+  }
+}

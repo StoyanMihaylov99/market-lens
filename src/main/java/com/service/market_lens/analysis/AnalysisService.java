@@ -38,6 +38,7 @@ import java.util.concurrent.Future;
  *       {@linkplain Analysis#complete() complete} ones: an analysis made during an outage is not served for an hour.
  *       The provider data underneath has its own, longer-lived caches, so a cache miss here usually costs only the LLM
  *       call.</li>
+ *   <li>Every analysis generated here (not the cache hits) is recorded in the {@link AnalysisHistory}.</li>
  * </ul>
  */
 @Service
@@ -56,16 +57,18 @@ public class AnalysisService {
     private final String systemPrompt;
     private final Clock clock;
     private final RateLimiter refreshLimiter;
+    private final AnalysisHistory history;
 
     AnalysisService(FundamentalsService fundamentalsService, MarketContextService marketContextService,
                     StructuredOutputClient llm, @Value("classpath:prompts/analysis-system.st") Resource systemPrompt,
-                    Clock clock, RateLimiterRegistry rateLimiters) {
+                    Clock clock, RateLimiterRegistry rateLimiters, AnalysisHistory history) {
         this.fundamentalsService = fundamentalsService;
         this.marketContextService = marketContextService;
         this.llm = llm;
         this.systemPrompt = read(systemPrompt);
         this.clock = clock;
         this.refreshLimiter = rateLimiters.rateLimiter(REFRESH_LIMITER);
+        this.history = history;
     }
 
     /**
@@ -77,7 +80,7 @@ public class AnalysisService {
      */
     @Cacheable(cacheNames = CACHE, key = "#ticker", unless = "!#result.complete()")
     public Analysis analyze(String ticker) {
-        return generate(ticker);
+        return generate(ticker, AnalysisTrigger.ON_DEMAND);
     }
 
     /**
@@ -92,10 +95,22 @@ public class AnalysisService {
         if (!refreshLimiter.acquirePermission()) {
             throw new RefreshRateLimitedException(refreshLimiter.getRateLimiterConfig().getLimitRefreshPeriod());
         }
-        return generate(ticker);
+        return generate(ticker, AnalysisTrigger.ON_DEMAND);
     }
 
-    private Analysis generate(String ticker) {
+    /**
+     * A new analysis for the watchlist schedule: like {@link #refresh} (it replaces the cached one), but not
+     * rate-limited, because the schedule runs once per watched ticker and the provider throttle already spaces it.
+     *
+     * @see #analyze(String)
+     */
+    @CachePut(cacheNames = CACHE, key = "#ticker", unless = "!#result.complete()")
+    public Analysis analyzeScheduled(String ticker) {
+        return generate(ticker, AnalysisTrigger.SCHEDULED);
+    }
+
+    /** Builds a new analysis and records it in the {@link AnalysisHistory}. Failures are not recorded. */
+    private Analysis generate(String ticker, AnalysisTrigger trigger) {
         FundamentalsAnalysis fundamentals;
         MarketContext market;
         try (ExecutorService executor = Executors.newVirtualThreadPerTaskExecutor()) {
@@ -114,7 +129,9 @@ public class AnalysisService {
         String userPrompt = PromptBuilder.userPrompt(fundamentals, market);
         AnalysisNarrative narrative = llm.generate(systemPrompt, userPrompt, AnalysisNarrative.class,
                 n -> rules(fundamentals, userPrompt, n));
-        return new Analysis(fundamentals, market, narrative, clock.instant());
+        Analysis analysis = new Analysis(fundamentals, market, narrative, clock.instant());
+        history.record(analysis, trigger);
+        return analysis;
     }
 
     /** Checks beyond Bean Validation: the one-step recommendation rule and numbers taken only from the data. */

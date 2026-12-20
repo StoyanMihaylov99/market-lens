@@ -50,6 +50,18 @@ spring:
       port: ${REDIS_PORT:6379}
       connect-timeout: 2s                    # fail fast when Redis is down: the request then runs uncached
       timeout: 2s                            # per command
+  datasource:                                # PostgreSQL: watchlists and the analysis history (Phase 9)
+    url: jdbc:postgresql://${DB_HOST:localhost}:${DB_PORT:5432}/${DB_NAME:marketlens}
+    username: ${DB_USERNAME:marketlens}
+    password: ${DB_PASSWORD:marketlens}      # local default, the same as compose.yaml's; set DB_PASSWORD anywhere else
+    hikari:
+      connection-timeout: 5000               # ms (Hikari binds a plain number); database down: answer within this
+  jpa:
+    open-in-view: false                      # no lazy loading in controllers: services return detached records
+    hibernate:
+      ddl-auto: validate                     # Flyway owns the schema (db/migration); Hibernate only checks it matches
+  flyway:
+    locations: classpath:db/migration        # V<n>__<description>.sql, applied in order at startup
 
 server:
   port: ${SERVER_PORT:8080}
@@ -106,6 +118,12 @@ marketlens:
     max-attempts: 3                          # invalid output is retried with the problems as feedback
     anthropic-effort: medium                 # Claude: effort replaces temperature (current models reject temperature)
     ollama-temperature: 0.1                  # local models: low temperature for stable, factual output
+  watchlist:                                # bound to WatchlistProperties (watchlist)
+    max-tickers: 25                          # per watchlist; each scheduled ticker costs provider requests + an LLM call
+    schedule:                                # a new analysis of every watched ticker, recorded in the history
+      enabled: ${WATCHLIST_SCHEDULE_ENABLED:true}
+      cron: ${WATCHLIST_SCHEDULE_CRON:0 30 17 * * MON-FRI}   # sec min hour day month weekday: weekdays 17:30
+      zone: ${WATCHLIST_SCHEDULE_ZONE:America/New_York}      # ...New York time, 90 min after the US market close
   cache:                                    # bound to CacheProperties (cache); Redis, see spring.data.redis
     ttl:                                     # per cache; every cache needs one, unknown names fail startup
       fundamentals: 24h                      # statements change quarterly; the quote inside is end-of-day on the free tier

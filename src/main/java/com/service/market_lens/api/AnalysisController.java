@@ -1,5 +1,6 @@
 package com.service.market_lens.api;
 
+import com.service.market_lens.analysis.AnalysisHistory;
 import com.service.market_lens.analysis.AnalysisService;
 import com.service.market_lens.marketdata.Tickers;
 import io.swagger.v3.oas.annotations.Operation;
@@ -10,6 +11,8 @@ import io.swagger.v3.oas.annotations.media.ExampleObject;
 import io.swagger.v3.oas.annotations.media.Schema;
 import io.swagger.v3.oas.annotations.responses.ApiResponse;
 import io.swagger.v3.oas.annotations.tags.Tag;
+import jakarta.validation.constraints.Max;
+import jakarta.validation.constraints.Min;
 import jakarta.validation.constraints.Pattern;
 import org.springframework.http.MediaType;
 import org.springframework.http.ProblemDetail;
@@ -28,9 +31,11 @@ import static com.service.market_lens.api.ApiDocs.*;
 class AnalysisController {
 
     private final AnalysisService analysisService;
+    private final AnalysisHistory history;
 
-    AnalysisController(AnalysisService analysisService) {
+    AnalysisController(AnalysisService analysisService, AnalysisHistory history) {
         this.analysisService = analysisService;
+        this.history = history;
     }
 
     /**
@@ -91,5 +96,38 @@ class AnalysisController {
                               @RequestParam(defaultValue = "false") boolean refresh) {
         String normalized = Tickers.normalize(ticker);
         return AnalysisResponse.from(refresh ? analysisService.refresh(normalized) : analysisService.analyze(normalized));
+    }
+
+    /** The stored analyses of the ticker, newest first. No provider or LLM call: only what was recorded. */
+    @GetMapping("/{ticker}/history")
+    @Operation(summary = "Analysis history",
+            description = """
+                    Every analysis generated for the ticker, newest first: by a request that was not served from the \
+                    cache (`ON_DEMAND`, including `refresh=true`) and by the watchlist schedule (`SCHEDULED`). \
+                    Cached answers are not new analyses and are not repeated here. Each entry has the headline \
+                    values of the analysis at that time; the full analysis is only available for the latest one, \
+                    from `GET /api/v1/analysis/{ticker}`. Empty when the ticker was never analysed.""")
+    @ApiResponse(responseCode = "200", description = "The history",
+            content = @Content(mediaType = MediaType.APPLICATION_JSON_VALUE,
+                    schema = @Schema(implementation = AnalysisHistoryResponse.class),
+                    examples = @ExampleObject(name = "AAPL", ref = EXAMPLE_ANALYSIS_HISTORY)))
+    @ApiResponse(responseCode = "400", description = "Invalid ticker format, or `limit` outside 1–365",
+            content = @Content(mediaType = PROBLEM_JSON, schema = @Schema(implementation = ProblemDetail.class),
+                    examples = {
+                            @ExampleObject(name = "invalid ticker", ref = EXAMPLE_INVALID_TICKER),
+                            @ExampleObject(name = "invalid limit", ref = EXAMPLE_INVALID_HISTORY_LIMIT)}))
+    @ApiResponse(responseCode = "503", description = "Database unavailable",
+            content = @Content(mediaType = PROBLEM_JSON, schema = @Schema(implementation = ProblemDetail.class),
+                    examples = @ExampleObject(name = "storage unavailable", ref = EXAMPLE_STORAGE_UNAVAILABLE)))
+    @ApiResponse(responseCode = "500", description = "Unexpected error",
+            content = @Content(mediaType = PROBLEM_JSON, schema = @Schema(implementation = ProblemDetail.class),
+                    examples = @ExampleObject(name = "internal error", ref = EXAMPLE_INTERNAL_ERROR)))
+    AnalysisHistoryResponse history(@Parameter(description = TICKER_DESCRIPTION, example = "AAPL")
+                                    @PathVariable @Pattern(regexp = Tickers.PATTERN) String ticker,
+                                    @Parameter(description = "Most entries to return, 1–365")
+                                    @RequestParam(defaultValue = "30") @Min(1) @Max(AnalysisHistory.MAX_LIMIT)
+                                    int limit) {
+        String normalized = Tickers.normalize(ticker);
+        return AnalysisHistoryResponse.from(normalized, history.recent(normalized, limit));
     }
 }

@@ -1,0 +1,4 @@
+{
+  "summary": "The watchlist already holds the maximum number of tickers",
+  "value": { "title": "Watchlist full", "status": 409, "detail": "A watchlist holds at most 25 tickers. Remove one first.", "instance": "/api/v1/watchlists/0b6f8a52-3c1e-4a8e-9d55-5a4f1c2e7b90/tickers/MSFT" }
+}

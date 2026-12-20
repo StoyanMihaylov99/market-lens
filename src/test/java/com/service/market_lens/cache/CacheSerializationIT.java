@@ -1,5 +1,6 @@
 package com.service.market_lens.cache;
 
+import com.service.market_lens.TestDatabase;
 import com.service.market_lens.analysis.Analysis;
 import com.service.market_lens.analysis.AnalysisTestData;
 import com.service.market_lens.analysis.scoring.Recommendation;
@@ -7,7 +8,9 @@ import com.service.market_lens.marketdata.alphavantage.AlphaVantageFixtures;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.context.SpringBootTest;
+import org.springframework.context.annotation.Import;
 import org.springframework.data.redis.cache.RedisCacheManager;
+import org.testcontainers.junit.jupiter.Testcontainers;
 
 import java.nio.ByteBuffer;
 import java.time.Instant;
@@ -22,7 +25,9 @@ import static org.assertj.core.api.Assertions.assertThat;
  * or every cache hit would fail. No Redis needed: the serializers are tested directly.
  */
 @SpringBootTest
-class CacheSerializationTest {
+@Import(TestDatabase.class)
+@Testcontainers(disabledWithoutDocker = true)
+class CacheSerializationIT {
 
     /** One realistic value per cache. A new cache must be added here, see {@link #everyCacheHasASample}. */
     private static final Map<String, Object> SAMPLES = Map.of(

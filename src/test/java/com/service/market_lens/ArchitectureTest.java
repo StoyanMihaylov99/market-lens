@@ -33,7 +33,8 @@ class ArchitectureTest {
     static final ArchRule scoringHasNoIoOrWeb = noClasses().that().resideInAPackage(ROOT + ".analysis.scoring..")
             .should().dependOnClassesThat().resideInAnyPackage(
                     ROOT + ".marketdata..", ROOT + ".api..",
-                    "org.springframework.web..", "org.springframework.http..", "java.net..", "java.io..")
+                    "org.springframework.web..", "org.springframework.http..", "java.net..", "java.io..",
+                    "jakarta.persistence..", "org.springframework.data..")
             .because("scoring works on computed metrics only");
 
     /** Vendor types stay inside their adapter package. */
@@ -47,7 +48,7 @@ class ArchitectureTest {
     @ArchTest
     static final ArchRule marketDataDomainIsIndependent = noClasses().that().resideInAPackage(ROOT + ".marketdata")
             .should().dependOnClassesThat().resideInAnyPackage(
-                    ROOT + ".api..", ROOT + ".analysis..", ROOT + ".metrics..", ROOT + ".config..");
+                    ROOT + ".api..", ROOT + ".analysis..", ROOT + ".metrics..", ROOT + ".config..", ROOT + ".watchlist..");
 
     /**
      * The LLM feature is generic (prompt in, validated record out) and knows no other feature, so it can become its own
@@ -56,7 +57,8 @@ class ArchitectureTest {
     @ArchTest
     static final ArchRule aiKnowsNoOtherFeature = noClasses().that().resideInAPackage(ROOT + ".ai..")
             .should().dependOnClassesThat().resideInAnyPackage(
-                    ROOT + ".analysis..", ROOT + ".metrics..", ROOT + ".marketdata..", ROOT + ".api..")
+                    ROOT + ".analysis..", ROOT + ".metrics..", ROOT + ".marketdata..", ROOT + ".api..",
+                    ROOT + ".watchlist..")
             .because("ai must stay movable to its own module");
 
     /**
@@ -94,7 +96,8 @@ class ArchitectureTest {
     static final ArchRule crossCuttingDependsOnNoFeature = noClasses()
             .that().resideInAnyPackage(ROOT + ".config..", ROOT + ".cache..")
             .should().dependOnClassesThat().resideInAnyPackage(
-                    ROOT + ".api..", ROOT + ".analysis..", ROOT + ".metrics..", ROOT + ".marketdata..", ROOT + ".ai..")
+                    ROOT + ".api..", ROOT + ".analysis..", ROOT + ".metrics..", ROOT + ".marketdata..", ROOT + ".ai..",
+                    ROOT + ".watchlist..")
             .because("features declare their caches (CacheSpec beans); the cache package knows none of them");
 
     /** Features get the cached provider; only the market-data package itself touches the raw vendor adapter. */
@@ -103,6 +106,31 @@ class ArchitectureTest {
             .that().resideOutsideOfPackage(ROOT + ".marketdata..")
             .should().dependOnClassesThat().haveFullyQualifiedName(ROOT + ".marketdata.VendorAdapter")
             .because("injecting the vendor adapter would bypass the cache");
+
+    /**
+     * The database is used by the features that own tables (analysis: the history; watchlist), through their own
+     * entities and repositories. Nothing else, the REST edge included, touches JPA.
+     */
+    @ArchTest
+    static final ArchRule persistenceStaysInItsFeatures = noClasses()
+            .that().resideOutsideOfPackages(ROOT + ".analysis", ROOT + ".watchlist..")
+            .should().dependOnClassesThat().resideInAnyPackage(
+                    "jakarta.persistence..", "org.hibernate..", "org.springframework.data.jpa..")
+            .because("other features and the API see records, not entities");
+
+    /** Entities and repositories are feature internals: other packages get detached records from a service. */
+    @ArchTest
+    static final ArchRule entitiesAndRepositoriesArePackagePrivate = classes()
+            .that().areAnnotatedWith("jakarta.persistence.Entity")
+            .or().areAssignableTo("org.springframework.data.repository.Repository")
+            .should().notBePublic()
+            .because("a lazily loaded entity outside its service's transaction fails (open-in-view is off)");
+
+    /** The scheduler and the REST API use watchlists; the analysis feature knows nothing about them. */
+    @ArchTest
+    static final ArchRule onlyTheApiUsesWatchlists = noClasses()
+            .that().resideOutsideOfPackages(ROOT + ".watchlist..", ROOT + ".api..")
+            .should().dependOnClassesThat().resideInAPackage(ROOT + ".watchlist..");
 
     @ArchTest
     static final ArchRule noCyclesBetweenFeatures = slices().matching(ROOT + ".(*)..").should().beFreeOfCycles();

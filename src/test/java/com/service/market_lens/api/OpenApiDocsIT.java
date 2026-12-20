@@ -1,10 +1,13 @@
 package com.service.market_lens.api;
 
+import com.service.market_lens.TestDatabase;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.boot.webmvc.test.autoconfigure.AutoConfigureMockMvc;
+import org.springframework.context.annotation.Import;
 import org.springframework.test.web.servlet.assertj.MockMvcTester;
+import org.testcontainers.junit.jupiter.Testcontainers;
 import tools.jackson.databind.JsonNode;
 import tools.jackson.databind.json.JsonMapper;
 
@@ -24,16 +27,30 @@ import static org.assertj.core.api.Assertions.assertThat;
  * {@code target/openapi.json}, which CI keeps as an artifact (for reviewing API changes and generating clients).
  */
 @SpringBootTest
+@Import(TestDatabase.class)
+@Testcontainers(disabledWithoutDocker = true)
 @AutoConfigureMockMvc
-class OpenApiDocsTest {
+class OpenApiDocsIT {
 
     private static final JsonMapper JSON = JsonMapper.builder().build();
 
-    /** Every endpoint's documented status codes: one per outcome ApiExceptionHandler can produce for it. */
-    private static final Map<String, Set<String>> RESPONSES = Map.of(
-            "/api/v1/analysis/{ticker}", Set.of("200", "400", "404", "429", "502", "503", "500"),
-            "/api/v1/companies/{ticker}/fundamentals", Set.of("200", "400", "404", "503", "500"),
-            "/api/v1/market/overview", Set.of("200", "503", "500"));
+    /**
+     * Every operation ("method path") and its documented status codes: one per outcome ApiExceptionHandler can produce
+     * for it.
+     */
+    private static final Map<String, Set<String>> RESPONSES = Map.ofEntries(
+            Map.entry("get /api/v1/analysis/{ticker}", Set.of("200", "400", "404", "429", "502", "503", "500")),
+            Map.entry("get /api/v1/analysis/{ticker}/history", Set.of("200", "400", "503", "500")),
+            Map.entry("get /api/v1/companies/{ticker}/fundamentals", Set.of("200", "400", "404", "503", "500")),
+            Map.entry("get /api/v1/market/overview", Set.of("200", "503", "500")),
+            Map.entry("post /api/v1/watchlists", Set.of("201", "400", "503", "500")),
+            Map.entry("get /api/v1/watchlists", Set.of("200", "503", "500")),
+            Map.entry("get /api/v1/watchlists/{id}", Set.of("200", "400", "404", "503", "500")),
+            Map.entry("delete /api/v1/watchlists/{id}", Set.of("204", "400", "404", "503", "500")),
+            Map.entry("put /api/v1/watchlists/{id}/tickers/{ticker}", Set.of("200", "400", "404", "409", "503", "500")),
+            Map.entry("delete /api/v1/watchlists/{id}/tickers/{ticker}", Set.of("200", "400", "404", "503", "500")));
+
+    private static final Set<String> SUCCESS = Set.of("200", "201", "204");
 
     @Autowired
     MockMvcTester mvc;
@@ -51,7 +68,10 @@ class OpenApiDocsTest {
         JsonNode docs = apiDocs();
 
         assertThat(docs.path("openapi").asString()).startsWith("3.1");
-        assertThat(docs.path("paths").propertyNames()).containsExactlyInAnyOrderElementsOf(RESPONSES.keySet());
+        List<String> operations = new ArrayList<>();
+        docs.path("paths").properties().forEach(path -> path.getValue().propertyNames()
+                .forEach(method -> operations.add(method + " " + path.getKey())));
+        assertThat(operations).containsExactlyInAnyOrderElementsOf(RESPONSES.keySet());
     }
 
     @Test
@@ -68,13 +88,14 @@ class OpenApiDocsTest {
     void everyEndpointDocumentsItsErrorsAsProblemDetails() throws IOException {
         JsonNode paths = apiDocs().path("paths");
 
-        RESPONSES.forEach((path, codes) -> {
-            JsonNode responses = paths.path(path).path("get").path("responses");
-            assertThat(responses.propertyNames()).as(path).containsExactlyInAnyOrderElementsOf(codes);
-            codes.stream().filter(code -> !code.equals("200")).forEach(code -> assertThat(
+        RESPONSES.forEach((operation, codes) -> {
+            String[] methodAndPath = operation.split(" ");
+            JsonNode responses = paths.path(methodAndPath[1]).path(methodAndPath[0]).path("responses");
+            assertThat(responses.propertyNames()).as(operation).containsExactlyInAnyOrderElementsOf(codes);
+            codes.stream().filter(code -> !SUCCESS.contains(code)).forEach(code -> assertThat(
                     responses.path(code).path("content").path(ApiDocs.PROBLEM_JSON).path("schema").path("$ref")
                             .asString())
-                    .as(path + " " + code).isEqualTo("#/components/schemas/ProblemDetail"));
+                    .as(operation + " " + code).isEqualTo("#/components/schemas/ProblemDetail"));
         });
     }
 

@@ -8,10 +8,14 @@ services:
     environment:
       REDIS_HOST: redis                # inside the compose network the service name is the hostname, not localhost
       REDIS_PORT: "6379"
+      DB_HOST: postgres
+      DB_PORT: "5432"
       OLLAMA_BASE_URL: http://host.docker.internal:11434   # Ollama on the host machine (Docker Desktop; Podman: host.containers.internal)
     depends_on:
       redis:
         condition: service_healthy     # wait until Redis answers PING, not just "container started"
+      postgres:
+        condition: service_healthy     # Flyway migrates at startup, so the database must accept connections first
     healthcheck:
       test: ["CMD", "curl", "-fsS", "http://localhost:8080/actuator/health/readiness"]
       interval: 10s
@@ -28,3 +32,22 @@ services:
       interval: 5s
       timeout: 3s
       retries: 5
+
+  postgres:                            # watchlists and the analysis history
+    image: docker.io/library/postgres:18-alpine
+    environment:                       # same defaults as application.yaml; .env can override them
+      POSTGRES_DB: ${DB_NAME:-marketlens}
+      POSTGRES_USER: ${DB_USERNAME:-marketlens}
+      POSTGRES_PASSWORD: ${DB_PASSWORD:-marketlens}
+    ports:
+      - "5432:5432"                    # published so the app run from the host can reach it too
+    volumes:
+      - postgres-data:/var/lib/postgresql   # PostgreSQL 18 images keep their data below this path
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U \"$$POSTGRES_USER\" -d \"$$POSTGRES_DB\""]
+      interval: 5s
+      timeout: 3s
+      retries: 10
+
+volumes:
+  postgres-data:                       # kept across `down`; `down --volumes` deletes the data

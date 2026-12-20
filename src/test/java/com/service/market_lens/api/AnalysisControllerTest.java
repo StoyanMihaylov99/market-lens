@@ -2,9 +2,13 @@ package com.service.market_lens.api;
 
 import com.service.market_lens.ai.LlmException;
 import com.service.market_lens.analysis.Analysis;
+import com.service.market_lens.analysis.AnalysisHistory;
+import com.service.market_lens.analysis.AnalysisRecord;
 import com.service.market_lens.analysis.AnalysisService;
 import com.service.market_lens.analysis.AnalysisTestData;
+import com.service.market_lens.analysis.AnalysisTrigger;
 import com.service.market_lens.analysis.RefreshRateLimitedException;
+import com.service.market_lens.analysis.scoring.Confidence;
 import com.service.market_lens.analysis.scoring.Recommendation;
 import com.service.market_lens.marketdata.TickerNotFoundException;
 import org.junit.jupiter.api.Test;
@@ -14,10 +18,13 @@ import org.springframework.http.MediaType;
 import org.springframework.test.context.bean.override.mockito.MockitoBean;
 import org.springframework.test.web.servlet.assertj.MockMvcTester;
 
+import java.math.BigDecimal;
 import java.time.Duration;
 import java.time.Instant;
+import java.util.List;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.mockito.ArgumentMatchers.anyInt;
 import static org.mockito.ArgumentMatchers.anyString;
 import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.verify;
@@ -35,6 +42,9 @@ class AnalysisControllerTest {
 
     @MockitoBean
     AnalysisService service;
+
+    @MockitoBean
+    AnalysisHistory history;
 
     private static Analysis analysis(Recommendation chosen, String reason) {
         return new Analysis(AnalysisTestData.apple(), AnalysisTestData.market(),
@@ -145,5 +155,57 @@ class AnalysisControllerTest {
     void invalidRefreshValueIs400() {
         assertThat(mvc.get().uri(URL + "?refresh=maybe", "AAPL")).hasStatus(400);
         verify(service, never()).refresh(anyString());
+    }
+
+    private static AnalysisRecord record(Recommendation recommendation, AnalysisTrigger trigger, String generatedAt) {
+        return new AnalysisRecord("AAPL", trigger, recommendation, Recommendation.HOLD, Confidence.HIGH, 63,
+                new BigDecimal("1.0000"), new BigDecimal("271.49"), true, "Profitable and growing, but expensive.",
+                Instant.parse("2026-12-03T09:00:00Z"), Instant.parse(generatedAt));
+    }
+
+    @Test
+    void historyListsTheStoredAnalysesAsTheServiceReturnsThem() {
+        when(history.recent("AAPL", 30)).thenReturn(List.of(
+                record(Recommendation.BUY, AnalysisTrigger.SCHEDULED, "2026-12-04T22:30:00Z"),
+                record(Recommendation.HOLD, AnalysisTrigger.ON_DEMAND, "2026-12-03T10:00:00Z")));
+
+        assertThat(mvc.get().uri(URL + "/history", "aapl"))
+                .hasStatusOk()
+                .bodyJson()
+                .hasPathSatisfying("$.ticker", v -> v.assertThat().isEqualTo("AAPL"))
+                .hasPathSatisfying("$.entries.length()", v -> v.assertThat().asNumber().isEqualTo(2))
+                .hasPathSatisfying("$.entries[0].recommendation", v -> v.assertThat().isEqualTo("BUY"))
+                .hasPathSatisfying("$.entries[0].baseRecommendation", v -> v.assertThat().isEqualTo("HOLD"))
+                .hasPathSatisfying("$.entries[0].trigger", v -> v.assertThat().isEqualTo("SCHEDULED"))
+                .hasPathSatisfying("$.entries[0].generatedAt", v -> v.assertThat().isEqualTo("2026-12-04T22:30:00Z"))
+                .hasPathSatisfying("$.entries[0].price", v -> v.assertThat().asNumber().isEqualTo(271.49))
+                .hasPathSatisfying("$.entries[1].trigger", v -> v.assertThat().isEqualTo("ON_DEMAND"))
+                .hasPathSatisfying("$.disclaimer", v -> v.assertThat().asString().contains("Not financial advice"));
+    }
+
+    @Test
+    void historyOfANeverAnalysedTickerIsEmpty() {
+        when(history.recent("MSFT", 30)).thenReturn(List.of());
+
+        assertThat(mvc.get().uri(URL + "/history", "MSFT"))
+                .hasStatusOk()
+                .bodyJson()
+                .hasPathSatisfying("$.entries", v -> v.assertThat().asArray().isEmpty());
+    }
+
+    @Test
+    void historyLimitIsPassedOn() {
+        when(history.recent("AAPL", 5)).thenReturn(List.of());
+
+        assertThat(mvc.get().uri(URL + "/history?limit=5", "AAPL")).hasStatusOk();
+        verify(history).recent("AAPL", 5);
+    }
+
+    @Test
+    void historyRejectsALimitOutsideTheRangeAndAnInvalidTicker() {
+        assertThat(mvc.get().uri(URL + "/history?limit=0", "AAPL")).hasStatus(400);
+        assertThat(mvc.get().uri(URL + "/history?limit=366", "AAPL")).hasStatus(400);
+        assertThat(mvc.get().uri(URL + "/history", "AA PL")).hasStatus(400);
+        verify(history, never()).recent(anyString(), anyInt());
     }
 }

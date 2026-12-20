@@ -6,7 +6,9 @@ import org.junit.jupiter.api.condition.EnabledIfEnvironmentVariable;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.boot.webmvc.test.autoconfigure.AutoConfigureMockMvc;
+import org.springframework.context.annotation.Import;
 import org.springframework.test.web.servlet.assertj.MockMvcTester;
+import org.testcontainers.junit.jupiter.Testcontainers;
 
 import static org.assertj.core.api.Assertions.assertThat;
 
@@ -23,6 +25,8 @@ import static org.assertj.core.api.Assertions.assertThat;
         "marketlens.market-context.indices[0].symbol=SPY",
         "marketlens.market-context.indices[0].name=S&P 500 (SPY)",
         "spring.cache.type=none"})
+@Import(TestDatabase.class)
+@Testcontainers(disabledWithoutDocker = true)
 @AutoConfigureMockMvc
 @EnabledIfEnvironmentVariable(named = "MARKET_DATA_API_KEY", matches = ".+")
 class RealApiSmokeIT {
