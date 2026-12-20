@@ -84,8 +84,11 @@ class WatchlistServiceIT {
     JdbcClient jdbc;
 
     @BeforeEach
-    void resetClock() {
+    void resetClockAndStartEmpty() {
         clock.now = START; // the clock bean lives as long as the cached context, across tests
+        // The container is shared: tests that ran earlier (e.g. WatchlistIT) committed their lists. Deleted inside this
+        // test's transaction, so they come back on rollback.
+        jdbc.sql("delete from watchlist").update();
     }
 
     private void later() {

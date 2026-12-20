@@ -2,6 +2,7 @@ package com.service.market_lens.analysis;
 
 import com.service.market_lens.TestDatabase;
 import com.service.market_lens.analysis.scoring.Recommendation;
+import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
 import org.springframework.beans.factory.annotation.Autowired;
@@ -39,6 +40,15 @@ class AnalysisHistoryIT {
 
     @Autowired
     JdbcClient jdbc;
+
+    /**
+     * The container is shared: full-application tests that ran earlier (e.g. {@code CachingIT}) committed their
+     * analyses. Deleted inside this test's transaction, so they come back on rollback.
+     */
+    @BeforeEach
+    void startEmpty() {
+        jdbc.sql("delete from analysis_record").update();
+    }
 
     private static Analysis analysis(Recommendation chosen, String generatedAt) {
         return new Analysis(AnalysisTestData.apple(), AnalysisTestData.completeMarket(),
