@@ -23,7 +23,7 @@
 		<java.version>21</java.version>
 		<!-- Versions for libraries Spring Boot does NOT manage -->
 		<spring-ai.version>2.1.0</spring-ai.version>
-		<wiremock.version>3.13.2</wiremock.version>
+		<wiremock.version>3.13.3</wiremock.version>
 		<archunit.version>1.5.1</archunit.version>
 		<resilience4j.version>2.4.0</resilience4j.version>
 		<!-- 3.2.0 is the springdoc release built on Boot 4.1.x (3.2.1+ moves to Boot 4.2): upgrade both together -->
